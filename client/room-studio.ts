@@ -3,7 +3,7 @@ import {
   STUDIO_ART_SHEET, STUDIO_LAYOUT_LIMIT, STUDIO_PROJECT_URL_LIMIT, studioVolume, validStudioProjectUrl,
   STUDIO_CAR_RECIPE, STUDIO_CRAFT_PARTS, STUDIO_MATERIAL_PRICE, STUDIO_VEHICLE_RECIPES,
   type StudioClientMessage, type StudioDecor, type StudioPart, type StudioRoom, type StudioServerMessage,
-  type StudioCraftPart, type StudioSlot, type StudioVehicleCategory, type StudioView,
+  type StudioCraftPart, type StudioSlot, type StudioVehicleCategory, type StudioView, type StudioWorkspace,
   type StudioIntegration, type StudioProposal,
 } from '../shared/vibe-studio.ts';
 import { districtDollars } from './district-insights.ts';
@@ -14,14 +14,20 @@ type Command = Exclude<StudioClientMessage, { action: 'state' }>;
 type Result = Extract<StudioServerMessage, { type: 'studio-result' }>;
 type Generation = 'generate' | 'generate-part';
 type ChatMessage = { speaker: 'resident' | 'studio'; text: string };
+type ConnectionPanel = 'chat' | 'agent';
 export type DraftPreview = { house: string; proposal: StudioProposal };
 const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll('-', ' ');
+const providerKeys = {
+  openai: { name: 'OpenAI', url: 'https://platform.openai.com/api-keys', link: 'Get an OpenAI API key ↗' },
+  gemini: { name: 'Gemini', url: 'https://aistudio.google.com/app/apikey', link: 'Get a Gemini API key ↗' },
+};
 
 export class RoomStudio {
   view?: StudioView;
   private readonly keys = new Map<string, string>();
   private readonly conversations = new Map<string, ChatMessage[]>();
   private ai?: StudioIntegration;
+  private connectionPanel: ConnectionPanel = 'chat';
   private chatPending?: string;
   private previewHouse?: string;
   private selectedWorkspace?: string;
@@ -106,7 +112,14 @@ export class RoomStudio {
       endpoint.disabled = !remote;
       key.required = !remote;
       key.value = '';
-      select.form.querySelector('[data-provider-label]')!.textContent = remote ? 'MCP Bearer token (optional)' : 'API key';
+      const provider = providerKeys[select.value === 'gemini' ? 'gemini' : 'openai'];
+      key.placeholder = remote ? 'Paste token if required' : 'Paste your API key';
+      select.form.querySelector('[data-provider-label]')!.textContent = remote
+        ? 'MCP Bearer token (optional)' : provider.name + ' API key';
+      const link = select.form.querySelector<HTMLAnchorElement>('[data-provider-key-link]')!;
+      link.hidden = remote;
+      link.href = provider.url;
+      link.textContent = provider.link;
     });
   }
 
@@ -144,6 +157,11 @@ export class RoomStudio {
     this.result = message.app;
     if (message.apiKey || message.action === 'revoke-key') this.render();
     this.renderFeedback();
+    if (message.ok && this.connectionPanel === 'agent' && house === this.workspace?.house) {
+      if (message.apiKey) this.focusRoomKey();
+      if (message.action === 'revoke-key')
+        this.root.querySelector<HTMLButtonElement>('[data-studio-action="issue-key"]')?.focus();
+    }
   }
 
   reset(): void {
@@ -151,6 +169,7 @@ export class RoomStudio {
     this.view = undefined;
     this.keys.clear();
     this.ai = undefined;
+    this.connectionPanel = 'chat';
     this.conversations.clear();
     this.chatPending = undefined;
     this.clearPreview();
@@ -160,6 +179,7 @@ export class RoomStudio {
     this.status = '';
     this.studioPanel = undefined;
     this.sections.clear();
+    this.render();
   }
 
   clearProviderInputs(): void {
@@ -186,9 +206,18 @@ export class RoomStudio {
     return false;
   }
 
+  private focusRoomKey(): void {
+    this.root.querySelector<HTMLButtonElement>('[data-studio-action="copy-connection"][data-target="Room key"]')?.focus();
+  }
+
   private async click(button: HTMLButtonElement): Promise<void> {
     const { studioAction, target, value } = button.dataset;
     const house = studioAction === 'craft-part' ? this.view?.owned?.house : this.workspace?.house;
+    if (studioAction === 'connection-panel' && (target === 'chat' || target === 'agent')) {
+      this.connectionPanel = target;
+      this.renderFeedback();
+      return;
+    }
     if (studioAction === 'disconnect-ai' && !this.generating) {
       this.ai = undefined;
       this.status = '';
@@ -214,19 +243,20 @@ export class RoomStudio {
     }
     if (studioAction === 'buy-guide' && target) this.post({ type: 'studio', action: 'buy-guide', part: target as StudioCraftPart });
     if (studioAction === 'craft-part' && target && house) this.post({ type: 'studio', action: 'craft-part', house, designId: target });
-    if (studioAction === 'copy-key' || studioAction === 'copy-address') {
+    if (studioAction === 'copy-connection') {
       const field = button.parentElement?.querySelector('input');
-      if (!field) return;
+      const feedback = button.closest('section')?.querySelector<HTMLElement>('[data-connection-status]');
+      if (!field || !feedback) return;
       try {
         await navigator.clipboard.writeText(field.value);
-        this.status = studioAction === 'copy-key' ? 'Room key copied.' : 'MCP address copied.';
+        feedback.textContent = target + ' copied.';
       } catch {
+        field.type = 'text';
         field.focus();
         field.select();
-        this.status = 'Press Ctrl+C to copy the selected text.';
+        feedback.textContent = 'Text selected. Use your device’s Copy command.';
       }
-      this.result = undefined;
-      this.renderFeedback();
+      return;
     }
     if (studioAction === 'download-brief' && this.key) {
       try {
@@ -356,6 +386,38 @@ export class RoomStudio {
         }
         break;
       }
+      case 'use-room-key': {
+        if (!house || this.key || !this.workspace?.hasApiKey) return;
+        const key = string('roomKey').replace(/^Bearer\s+/i, '');
+        const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        if (submit.disabled) return;
+        const feedback = form.querySelector<HTMLElement>('[role="status"]')!;
+        submit.disabled = true;
+        feedback.textContent = 'Checking room key…';
+        try {
+          const response = await fetch(gameUrl('/api/studio'), {
+            headers: { Authorization: 'Bearer ' + key },
+            signal: AbortSignal.timeout(8000),
+          });
+          const room: { house?: string } = response.ok ? await response.json() : {};
+          if (!form.isConnected || this.workspace?.house !== house || !this.workspace.hasApiKey || this.key) return;
+          if (room.house === house) {
+            this.keys.set(house, key);
+            this.status = 'Room key ready for this session.';
+            this.result = undefined;
+            this.render();
+            this.focusRoomKey();
+          } else {
+            feedback.textContent = response.ok || response.status === 401
+              ? 'Enter an active key for this room.' : 'The room key could not be checked. Try again.';
+          }
+        } catch {
+          feedback.textContent = 'The room key could not be checked. Try again.';
+        } finally {
+          submit.disabled = false;
+        }
+        break;
+      }
       case 'upload': {
         const file = values.get('png');
         if (!this.key || !(file instanceof File) || !file.size) return;
@@ -402,6 +464,10 @@ export class RoomStudio {
   }
 
   private renderFeedback(): void {
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-studio-action="connection-panel"]'))
+      button.setAttribute('aria-pressed', String(button.dataset.target === this.connectionPanel));
+    for (const panel of this.root.querySelectorAll<HTMLElement>('[data-studio-connection]'))
+      panel.hidden = panel.dataset.studioConnection !== this.connectionPanel;
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-generate-submit]')) {
       button.disabled = this.generating !== undefined;
       button.textContent = (button.form?.dataset.studioForm === this.generating ||
@@ -482,14 +548,62 @@ export class RoomStudio {
 
   private connectionFields(configured: boolean): string {
     return `<label>AI provider<select name="provider" data-studio-provider>
-      <option value="openai">OpenAI</option><option value="gemini">Gemini</option><option value="mcp">MCP server</option>
+      <option value="openai">OpenAI</option><option value="gemini">Gemini</option>${configured ? '<option value="mcp">MCP server</option>' : ''}
     </select></label>
     <div data-mcp-field hidden>
-      <label>MCP server URL<input type="url" name="endpoint" placeholder="https://your-server.example/mcp" maxlength="240" autocomplete="off" spellcheck="false" disabled></label>
-      <p class="studio-help">${configured ? 'Use an MCP server configured for this district.'
-        : 'This district has no remote MCP server configured. To link Codex or another MCP client, use Connect an agent below.'}</p>
+      <label>MCP server URL<input type="url" name="endpoint" placeholder="https://your-server.example/mcp" maxlength="240" autocomplete="off" autocapitalize="none" spellcheck="false" disabled></label>
+      <p class="studio-help">Use an MCP server configured for this district.</p>
     </div>
-    <label><span data-provider-label>API key</span><input type="password" name="key" minlength="8" maxlength="512" autocomplete="off" spellcheck="false" required></label>`;
+    <label><span data-provider-label>OpenAI API key</span><input type="password" name="key" placeholder="Paste your API key" minlength="8" maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+    <a class="studio-link studio-help" data-provider-key-link href="${providerKeys.openai.url}" target="_blank" rel="noopener noreferrer">${providerKeys.openai.link}</a>`;
+  }
+
+  private copyConnection(name: string, value: string, secret = false): string {
+    return `<div class="studio-copy"><label>${this.escape(name)}<input type="${secret ? 'password' : 'text'}" readonly autocomplete="off" spellcheck="false" value="${this.escape(value)}"></label>
+      <button type="button" data-studio-action="copy-connection" data-target="${this.escape(name)}" aria-label="Copy ${this.escape(name)}">Copy</button></div>`;
+  }
+
+  private agentConnection(workspace: StudioWorkspace): string {
+    const roomKey = this.key;
+    const mcpUrl = gameUrl('/api/studio/mcp');
+    const apiUrl = gameUrl('/api/studio');
+    return `<section id="room-studio-agent" data-studio-section="agent" data-studio-connection="agent" data-room="${this.escape(workspace.house)}" class="studio-box studio-agent" hidden>
+      <h3>Connect an external agent</h3>
+      <p class="studio-help">One room key works with MCP and the REST API. It allows read-only source access and private drafts for this room. The district admin approves what visitors see.</p>
+      <div class="studio-form studio-agent-key">
+        ${roomKey ? this.copyConnection('Room key', roomKey, true) : workspace.hasApiKey
+          ? `<details data-editor="saved-key"><summary>Use a saved room key</summary>
+            <form data-studio-form="use-room-key" class="studio-form">
+              <label>Saved room key<input name="roomKey" type="password" placeholder="Paste your room key" maxlength="87" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+              <button type="submit" class="primary">Use room key</button>
+              <p class="studio-help studio-copy-status" role="status"></p>
+            </form></details>` : ''}
+        <div class="studio-actions">
+          ${roomKey ? '' : `<button type="button" ${workspace.hasApiKey ? '' : 'class="primary"'} data-studio-action="issue-key">${workspace.hasApiKey ? 'Replace room key' : 'Create room key'}</button>`}
+          ${workspace.hasApiKey ? '<button type="button" data-studio-action="revoke-key">Revoke room key</button>' : ''}
+        </div>
+        ${!roomKey && workspace.hasApiKey ? '<p class="studio-help">Replacing or revoking a key disconnects apps using it.</p>' : ''}
+      </div>
+      ${this.copyConnection('MCP server URL', mcpUrl)}
+      ${this.copyConnection('REST API URL', apiUrl)}
+      <p class="studio-help studio-copy-status" data-connection-status role="status"></p>
+      <details data-editor="setup"><summary>Setup instructions</summary>
+        <div class="studio-form">
+          <p><strong>MCP.</strong> Choose Streamable HTTP and paste the server URL and room key into your client’s URL and Bearer token fields. Run <code>room_template</code> to get the room details.</p>
+          <p class="studio-help">With Codex CLI, set <code>VIBE_ROOM_KEY</code> to your room key in the terminal environment and run this command.</p>
+          ${this.copyConnection('Codex command', `codex mcp add vibe-tribe --url "${mcpUrl}" --bearer-token-env-var VIBE_ROOM_KEY`)}
+          <p><strong>REST API.</strong> Replace <code>YOUR_ROOM_KEY</code> in this example with your room key to fetch the room template and draft.</p>
+          ${this.copyConnection('REST example', `curl -H "Authorization: Bearer YOUR_ROOM_KEY" "${apiUrl}"`)}
+        </div>
+      </details>
+      <details data-editor="artwork"><summary>PDF art brief and PNG upload</summary>
+        <div class="studio-form">${roomKey ? `<button type="button" data-studio-action="download-brief">Download the PDF art brief</button>
+          <form data-studio-form="upload" class="studio-form"><label>Transparent PNG, up to 512 × 512<input name="png" type="file" accept="image/png" required></label><button type="submit">Upload and request review</button></form>`
+          : '<p class="studio-help">Create a room key or use your saved key to download the brief and upload artwork.</p>'}
+          ${workspace.hasImage ? `<div><button type="button" data-studio-action="private-image" data-target="${this.escape(workspace.house)}">Preview room artwork</button><img class="studio-preview" alt="Private room artwork" data-private-preview hidden></div>` : ''}
+        </div>
+      </details>
+    </section>`;
   }
 
   private studio(view: StudioView): string {
@@ -528,39 +642,27 @@ export class RoomStudio {
       <span>Room status <strong class="studio-pill">${label(workspace.status)}</strong></span>
       ${workspace.note ? `<p>${e(workspace.note)}</p>` : ''}
       ${proposal && workspace.status !== 'submitted' && workspace.status !== 'approved' ? '<button type="button" data-studio-action="submit">Submit for review</button>' : ''}
-      ${this.ai ? '' : previewControls}</section>`
+      ${previewControls}</section>`
       : '<section data-studio-section="review-status" hidden></section>';
-    const provider = workspace ? `<section data-studio-section="provider" data-room="${e(workspace.house)}" class="studio-box studio-build"><h3>Build with AI</h3>
+    const connections = workspace ? `<div data-studio-section="connections" class="studio-connection-tabs" role="group" aria-label="Room Studio connections">
+      <button type="button" data-studio-action="connection-panel" data-target="chat" aria-controls="room-studio-chat" aria-pressed="true">AI chat</button>
+      <button type="button" data-studio-action="connection-panel" data-target="agent" aria-controls="room-studio-agent" aria-pressed="false">API &amp; MCP</button>
+    </div>` : '<div data-studio-section="connections" hidden></div>';
+    const provider = workspace ? `<section id="room-studio-chat" data-studio-section="provider" data-studio-connection="chat" data-room="${e(workspace.house)}" class="studio-box studio-build"><h3>Design with AI</h3>
       ${this.ai ? `<div class="studio-chat-bar"><p>AI chat · ${this.ai.kind === 'openai' ? 'OpenAI' : this.ai.kind === 'gemini' ? 'Gemini' : 'MCP'}</p><button type="button" data-studio-action="disconnect-ai">Disconnect AI</button></div>
         <ol class="studio-chat-log" data-studio-chat-log role="log" aria-label="Room design messages" aria-live="polite"></ol>
         <form class="studio-form" data-studio-form="chat">
           <label>Describe a change<textarea name="prompt" rows="2" required maxlength="1000" placeholder="Add a walnut desk and a warm lamp by the window."></textarea></label>
           <button type="submit" class="primary" data-generate-submit="Send">Send</button>
         </form>
-        <div class="studio-actions">${previewControls}</div>
         <p class="studio-help">AI edits your private draft. The district admin approves changes before visitors see them.</p>`
-        : `<p class="studio-help">Connect your AI provider to open a chat about your room.</p>
+        : `<p class="studio-help">Paste a provider API key to start designing your room in chat.</p>
         <form class="studio-form" data-studio-form="connect-ai">
           ${this.connectionFields(view.mcpConfigured)}
           <button type="submit" class="primary">Open AI chat</button>
         </form>`}</section>`
       : '<section data-studio-section="provider" class="studio-box"><p>Occupy a house to start building and connect an AI agent.</p></section>';
-    const agent = workspace ? `<details data-studio-section="agent" data-room="${e(workspace.house)}" class="studio-box studio-disclosure"><summary>Connect an agent or upload artwork</summary>
-      <p>Use this address in your Streamable HTTP client and add the room key as its Bearer token. The key lets agents read the project source and draft decorations for this house.</p>
-      <p class="studio-help">Agent and artwork saves go to the admin’s review queue. The approved room stays public until a new revision is accepted.</p>
-      <div class="studio-copy"><label>MCP address<input type="text" readonly value="${e(gameUrl('/api/studio/mcp'))}"></label>
-      <button type="button" data-studio-action="copy-address">Copy address</button></div>
-      <div class="studio-actions">
-        ${!this.key ? `<button type="button" data-studio-action="issue-key">${workspace.hasApiKey ? 'Replace room key' : 'Create room key'}</button>` : ''}
-        ${workspace.hasApiKey ? '<button type="button" data-studio-action="revoke-key">Revoke room key</button>' : ''}
-      </div>
-      ${this.key ? `<div class="studio-copy"><label>Room key<input type="text" readonly autocomplete="off" value="${e(this.key)}"></label><button type="button" data-studio-action="copy-key">Copy key</button></div>
-      <p class="studio-help">For REST, use the same key with <code>/api/studio</code>.</p>
-      <hr><button type="button" data-studio-action="download-brief">Download the PDF art brief</button>
-      <form data-studio-form="upload" class="studio-form"><label>Transparent PNG, up to 512 × 512<input name="png" type="file" accept="image/png" required></label><button type="submit">Upload and request review</button></form>`
-        : '<p class="studio-help">A room key also unlocks the PDF brief and PNG upload.</p>'}
-      ${workspace.hasImage ? `<div><button type="button" data-studio-action="private-image" data-target="${e(workspace.house)}">Preview room artwork</button><img class="studio-preview" alt="Private room artwork" data-private-preview hidden></div>` : ''}
-      </details>` : '<section data-studio-section="agent" hidden></section>';
+    const agent = workspace ? this.agentConnection(workspace) : '<section data-studio-section="agent" hidden></section>';
     const review = view.review.length ? `<section data-studio-section="review" class="studio-box"><h3>Approval queue</h3>${view.review.map((room) => `<article>
       <h4>${e(room.proposal.title)} · ${e(room.houseName)}</h4><p>${e(room.proposal.description)}</p><p>${room.proposal.decor.map((item) => `${label(item.slot)} / ${label(item.kind)} ${e(item.label)}`).join(' · ')}</p>
       ${room.proposal.projectUrl ? `<p>Project website <a class="studio-link" href="${e(room.proposal.projectUrl)}" target="_blank" rel="noopener noreferrer">${e(room.proposal.projectUrl)}</a></p>` : ''}
@@ -573,7 +675,7 @@ export class RoomStudio {
         .map((room) => `<option value="${e(room.house)}"${room.house === workspace?.house ? ' selected' : ''}>${e(room.houseName)}</option>`).join('')}</select></label>`
       : workspace ? `<p>${e(workspace.houseName)}</p>` : '';
     return `<header data-studio-section="title" class="studio-heading"><h2>Room Studio</h2>${workspaces}</header>
-      <p data-studio-section="feedback" data-studio-status role="status"></p>${provider}${agent}${editor}${publish}${review}
+      <p data-studio-section="feedback" data-studio-status role="status"></p>${publish}${connections}${provider}${agent}${editor}${review}
       <details data-studio-section="published" class="studio-box studio-disclosure"${view.rooms.length ? '' : ' hidden'}><summary>Published rooms</summary>
       ${view.rooms.map((room) => `<a class="studio-link" href="${roomProfileLink(room.house)}" target="_blank" rel="noopener">${e(room.proposal.title)} · ${e(room.houseName)} ↗</a>`).join('')}</details>`;
   }

@@ -40,23 +40,21 @@ Occupy a house and choose **Configure room** at its entrance ring. Inside, face 
 
 ### Design in the game
 
-1. Under **Build with AI**, choose OpenAI or Gemini, enter your provider’s API key, and select **Open AI chat**. You can also use an MCP server configured for the district through `STUDIO_MCP_ENDPOINTS`. Room Studio keeps the credential in memory for your sign-in and clears it when you select **Disconnect AI** or sign out.
+1. Open **AI chat**, choose OpenAI or Gemini, and paste your provider’s API key. Use the provider link if you need to create a key, then select **Open AI chat**. The provider list also includes MCP when the district configures servers through `STUDIO_MCP_ENDPOINTS`. Room Studio keeps the credential in memory for your sign-in and clears it when you select **Disconnect AI** or sign out.
 2. Describe a design, then ask for follow-up changes in the same chat. The AI receives the room’s latest saved design with each request. The room template supports up to 32 colored blocks within the interior and keeps the entrance clear. You can also place blocks under **Edit manually → Custom 3D layout**.
 3. Select **View draft in house** and walk into the designed room to inspect the private 3D preview. The Studio closes so you can explore. Visitors and collisions use the approved design. Select **Show published room** to leave the preview.
 4. To attach a project to your room, add its full HTTPS address under **Edit manually → Project website**, save the draft, and select **Submit for review**. Agents can supply the same optional field as `projectUrl`. The approved public room profile shows a **Visit project** link.
 
 ### Connect an external agent
 
-1. Open **Connect an agent or upload artwork**, select **Create room key**, and copy the MCP address. Set the room key as the client’s Bearer token. The key grants source reads and access to private drafts for this house. Replace or revoke it from the same panel.
+1. Open **API & MCP** and select **Create room key**. Copy the room key and the **MCP server URL** or **REST API URL** into your client. Use **Use a saved room key** if you already have the key and want to use it in this browser session. Replacing or revoking the key disconnects clients that use it.
 2. In a Streamable HTTP client, call `room_template` for the dimensions and supported elements, `save_room_draft` to send a private revision for review, and `get_room_draft` to check it. The `list_project_files` and `read_project_file` tools provide read-only application source. The equivalent REST endpoints are `GET /api/studio/source` and `GET /api/studio/source/<path>`.
 3. The same key authorizes `GET /api/studio` and `POST /api/studio` with `{"action":"save-draft","proposal":{…}}`. Use `Authorization: Bearer …` with each request.
-4. Select **Download the PDF art brief** or fetch it with `GET /vibe-tribe-room-template.pdf` and the room key. Upload an RGBA PNG up to 512 × 512 pixels and 160 KB with at least one transparent pixel. For REST, send the raw PNG to `POST /api/studio/image` with `Content-Type: image/png` and the same key.
+4. Open **PDF art brief and PNG upload** and select **Download the PDF art brief**, or fetch it with `GET /vibe-tribe-room-template.pdf` and the room key. Upload an RGBA PNG up to 512 × 512 pixels and 160 KB with at least one transparent pixel. For REST, send the raw PNG to `POST /api/studio/image` with `Content-Type: image/png` and the same key.
 
-For Codex CLI, set `VIBE_ROOM_KEY` in its environment and run the following command.
+**Setup instructions** includes a Codex CLI command for the current server and a REST example. For Codex CLI, set `VIBE_ROOM_KEY` in the terminal environment.
 
-```powershell
-codex mcp add vibe-tribe --url https://vibe-tribe-hackathon.apps.breezedeploy.dev/api/studio/mcp --bearer-token-env-var VIBE_ROOM_KEY
-```
+You can connect from another device over HTTPS. A mobile MCP client needs Streamable HTTP and Bearer token support. A mobile HTTP client can call the REST API using the same room key.
 
 ### Review and publish
 

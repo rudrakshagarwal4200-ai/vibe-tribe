@@ -21,7 +21,7 @@ Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in o
 
 Occupy a house, then open **Room Studio**. Add a project website under **Edit manually** so visitors can discover your work from its approved public room profile. Connect **OpenAI**, **Gemini**, or a district-configured **MCP server** to open a design chat. Describe changes, then choose **View draft in house** to walk through your private preview.
 
-To connect an external agent or upload artwork, expand **Connect an agent or upload artwork**. Create a room key, copy the MCP address, and enter the key in your agent as a Bearer token. A district admin approves new public versions.
+To connect an external agent or upload artwork, open **API & MCP**. Create a room key, copy the MCP or REST API address, and enter the key as a Bearer token. A district admin approves new public versions.
 
 See the [Vibe Tribe guide](docs/VIBE-TRIBE.md) for the REST API, PDF and PNG workflow, and island controls.
 

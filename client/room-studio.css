@@ -24,8 +24,17 @@
 .studio-heading p { margin: 0.25rem 0; color: #abc0b6; }
 .studio-build textarea { min-height: 5.4rem; }
 .studio-build :is(input, select, textarea):focus,
+.studio-agent input:focus,
 .studio-disclosure :is(input, select, textarea):focus { outline: 2px solid #f1c38d; outline-offset: 2px; }
 .studio-help { color: #b9ccc2; font-size: 0.88rem; }
+.studio-connection-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.studio-connection-tabs button { min-height: 44px; }
+.studio-connection-tabs [aria-pressed='true'] { background: #304a3d; color: #f5d19a; border-color: #f1c38d; }
+.studio-build h3, .studio-agent h3 { margin: 0; }
+.studio-agent .studio-copy button, .studio-agent .studio-actions button { min-height: 44px; }
+.studio-agent-key { padding: 10px; background: #10201b; border: 1px solid #77908455; border-radius: 9px; }
+.studio-agent details[open] > .studio-form { margin-top: 10px; }
+.studio-copy-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .studio-chat-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .studio-chat-bar p { font-weight: 650; color: #f5d19a; }
 .studio-chat-log { display: grid; gap: 10px; padding: 12px; margin: 0; max-height: 290px; overflow-y: auto; list-style: none; background: #10201b; border: 1px solid #77908455; border-radius: 9px; }
@@ -39,13 +48,11 @@
 .studio-disclosure[open] > :not(summary) { margin-top: 0.8rem; }
 .studio-disclosure hr { border: 0; border-top: 1px solid #77908455; }
 .studio-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.6rem; align-items: end; }
+.studio-copy label { min-width: 0; }
 .studio-copy button { white-space: nowrap; }
 .studio-review-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
 .studio-review-status p { margin: 0; overflow-wrap: anywhere; }
 [data-studio-page='studio'] > [data-studio-status] { margin: 0; color: #dfccaf; }
-@media (max-width: 480px) {
-  .studio-copy { grid-template-columns: 1fr; }
-}
 .district-top-actions { display: flex; align-items: start; justify-content: flex-end; gap: 8px; }
 .district-top-actions > button { pointer-events: auto; min-height: 34px; background: #172b24df; color: #f5deaf; border: 1px solid #e0be7f77; border-radius: 7px; padding: 5px 12px; font-weight: 650; }
 #admin-hud:empty { display: none; }
