@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import { disposeObject, makeAvatar, updateAvatar, type Avatar } from '../client/entities.ts';
 import { Game } from '../server/game.ts';
 
-function character() {
+function character(yaw = 0) {
   const player = new Game().join('Movement test').player;
-  Object.assign(player, { job: 'gangster', weapon: 'pistol', x: 3, y: 2, z: -5, yaw: 0, grounded: true });
+  Object.assign(player, { job: 'gangster', weapon: 'pistol', x: 3, y: 2, z: -5, yaw, grounded: true });
   const avatar = makeAvatar(player);
   avatar.labelKey = 'Movement test:gangster::false:false';
   return { player, avatar };
@@ -83,8 +83,7 @@ test('walking, strafing and reversing keep a level planted foot through the gait
 });
 
 test('remote turning takes the short path across the yaw boundary and blends aim', () => {
-  const { player, avatar } = character();
-  player.yaw = avatar.root.rotation.y = Math.PI - 0.05;
+  const { player, avatar } = character(Math.PI - 0.05);
   player.yaw = -Math.PI + 0.05;
   player.pitch = 1;
   updateAvatar(avatar, player, 1 / 60, new THREE.Vector3(), 10000);
@@ -146,4 +145,20 @@ test('teleports reset locomotion and airborne characters stop cycling their legs
   assert.ok(avatar.root.position.distanceTo(new THREE.Vector3(100, 0, 80)) < 1e-8);
   for (const ankle of feet(avatar)) assert.ok(Math.abs(ankle.y - 0.079) < 1e-8);
   disposeObject(avatar.root);
+});
+
+test('successive short network turns never reverse a lagging remote avatar', () => {
+  const position = new THREE.Vector3();
+  for (const direction of [-1, 1]) {
+    const { player, avatar } = character();
+    for (const degrees of [155, 310, 465, 620]) {
+      player.yaw = ((direction * degrees * Math.PI) / 180) % (Math.PI * 2);
+      for (let frame = 0; frame < 4; frame++) {
+        const before = avatar.root.rotation.y;
+        updateAvatar(avatar, player, 1 / 60, position, 10_000);
+        assert.ok(direction * (avatar.root.rotation.y - before) > 0);
+      }
+    }
+    disposeObject(avatar.root);
+  }
 });

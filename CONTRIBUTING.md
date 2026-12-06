@@ -1,6 +1,6 @@
 # Contributing
 
-OpenRP is a small TypeScript game. Issues, bug fixes, original assets, new props and improvements to the roleplay systems are welcome.
+Vibe Tribe is a multiplayer TypeScript game. Issues, bug fixes, original assets, and improvements to the district and Room Studio are welcome.
 
 1. Fork the repository and create a branch for a focused change.
 2. Run `npm ci` and `npm run dev`.

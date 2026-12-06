@@ -33,6 +33,10 @@ export function poseLeg(hip: THREE.Group, knee: THREE.Group, foot: THREE.Group, 
 }
 
 export function dampAngle(current: number, target: number, rate: number, dt: number): number {
-  const difference = Math.atan2(Math.sin(target - current), Math.cos(target - current));
-  return current + difference * (1 - Math.exp(-rate * dt));
+  return THREE.MathUtils.damp(current, unwrapAngle(current, target), rate, dt);
+}
+
+export function unwrapAngle(reference: number, target: number): number {
+  const difference = target - reference;
+  return reference + Math.atan2(Math.sin(difference), Math.cos(difference));
 }

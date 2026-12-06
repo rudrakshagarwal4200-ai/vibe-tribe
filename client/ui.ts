@@ -1,3 +1,18 @@
+import { browserStorage } from './storage.ts';
+import { ACCOUNT_USERNAME_MAX, ACCOUNT_USERNAME_MIN } from '../shared/account-name.ts';
+import { ACCOUNT_PASSWORD_MIN } from '../shared/catalog.ts';
+import { canEnterHouse } from '../shared/map.ts';
+import { MAP_ASPECT, MAP_RADIUS, mapHeading, mapPosition } from './district-map.ts';
+import { DistrictAtlas } from './atlas.ts';
+import { districtDollars, insightsFrame, updateDistrictInsights } from './district-insights.ts';
+import type { StudioView } from '../shared/vibe-studio.ts';
+import { RoomStudio } from './room-studio.ts';
+import { DistrictServices } from './district-services.ts';
+import { TownMediaBrowser } from './town-media.ts';
+import { VenueControls } from './venue-controls.ts';
+import type { MeetupGroup } from '../shared/island-venues.ts';
+import { ARENA } from '../shared/island-venues.ts';
+import './room-studio.css';
 import {
   CHAT_RANGES,
   GIVE_RANGE,
@@ -14,7 +29,7 @@ import {
 } from '../shared/catalog.ts';
 import { BUILDINGS, districtAt } from '../shared/map.ts';
 import { distance, eyes } from '../shared/movement.ts';
-import type { GameEvent, JobId, Player, Snapshot } from '../shared/types.ts';
+import type { GameEvent, HouseRequestView, JobId, Player, Snapshot } from '../shared/types.ts';
 import type { VoiceStatus } from './voice.ts';
 import { guideHtml } from './guide.ts';
 
@@ -23,9 +38,11 @@ export const escape = (text: unknown): string =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
+const snapshotMenus = new Set(['build', 'context', 'contracts', 'jobs', 'laws', 'players', 'pocket', 'shop']);
+
 const money = (n: number) => `$${Math.floor(n).toLocaleString('en-US')}`;
 export interface AimTarget {
-  kind: 'door' | 'entity' | 'player';
+  kind: 'door' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island';
   id: string;
   title: string;
   detail: string;
@@ -36,21 +53,9 @@ export interface Settings {
   voiceVolume: number;
   sensitivity: number;
   fov: number;
+  thirdFov: number;
   quality: 'low' | 'high';
 }
-const icons: Record<string, string> = {
-  jobs: '◎',
-  shop: '▣',
-  laws: '≡',
-  players: '♙',
-  help: '?',
-  settings: '⚙',
-  build: '⊞',
-  context: '◇',
-  account: '◈',
-  pocket: '▱',
-  contracts: '◇',
-};
 export class UI {
   root: HTMLElement;
   menu = '';
@@ -64,9 +69,10 @@ export class UI {
   playing = false;
   chatOpen = false;
   settings: Settings;
-  serverName = 'OpenRP | Union District';
+  serverName = 'Vibe Tribe | Union District';
   lastMenuKey = '';
   username?: string;
+  isAdmin = false;
   accountBusy = false;
   voice: VoiceStatus = {
     connected: false,
@@ -78,6 +84,25 @@ export class UI {
     muted: new Set(),
   };
   private lastVoiceKey = '';
+  private atlas?: HTMLCanvasElement;
+  private atlasView?: DistrictAtlas;
+  private houseId?: string;
+  private houseOccupant?: string;
+  private roomId?: string;
+  private studioView?: StudioView;
+  readonly studio: RoomStudio;
+  readonly services: DistrictServices;
+  readonly media: TownMediaBrowser;
+  readonly venues: VenueControls;
+  meetupGroup: MeetupGroup | null = null;
+  renderTournament = (): string => '';
+  houseRequests: HouseRequestView[] = [];
+  private townDialog?: Extract<GameEvent, { type: 'town-dialog' }>;
+  onPhone: () => void = () => {};
+  onDroneView: () => void = () => {};
+  private droneAvailable = false;
+  private lastMinimap = '';
+  onMapImage?: () => HTMLCanvasElement;
   private menuOpener?: HTMLElement;
   onVoice: (command: 'mic' | 'deafen' | 'mute', id?: string) => void = () => {};
   onConnect: (name: string, password: string, account?: boolean) => void = () => {};
@@ -89,57 +114,83 @@ export class UI {
   onMenu: () => void = () => {};
   onSettings: () => void = () => {};
   constructor() {
+    // Permanent sign-in credentials live in this tab. Discard old remembered sessions.
+    browserStorage.remove('account');
+    browserStorage.remove('account-token');
     try {
       this.settings = {
         volume: 0.45,
         voiceVolume: 0.8,
         sensitivity: 1,
         fov: 80,
-        quality: 'high',
-        ...JSON.parse(localStorage.getItem('openrp-settings') ?? '{}'),
+        thirdFov: 72,
+        quality: 'low',
+        ...JSON.parse(browserStorage.get('settings') ?? '{}'),
       };
     } catch {
-      this.settings = { volume: 0.45, voiceVolume: 0.8, sensitivity: 1, fov: 80, quality: 'high' };
+      this.settings = {
+        volume: 0.45,
+        voiceVolume: 0.8,
+        sensitivity: 1,
+        fov: 80,
+        thirdFov: 72,
+        quality: 'low',
+      };
     }
     this.root = document.getElementById('app')!;
+    this.studio = new RoomStudio(this.root, escape);
+    this.services = new DistrictServices(this.root, escape);
+    this.media = new TownMediaBrowser(this.root);
+    this.venues = new VenueControls(this.root, escape);
     this.root.innerHTML = `
-      <div id="viewport" aria-label="Union District 3D game"></div>
+      <div id="viewport" aria-label="Vibe Tribe 3D district"></div>
       <div class="film-grain" aria-hidden="true"></div>
       <section id="entry" class="entry">
-        <header class="entry-header"><div class="brandmark">R<span>●</span></div><div class="entry-edition">OPEN SOURCE<br><b>CITY ROLEPLAY</b></div><div class="version">ALPHA ${VERSION}</div></header>
-        <div class="entry-panel"><div class="eyebrow"><span class="status-dot"></span> UNION DISTRICT / MULTIPLAYER</div><h1>OPEN<span>RP</span><span class="title-period">.</span></h1><p class="entry-tagline">Another city. Your own story.</p><p class="entry-free">FREE TO PLAY · NO DOWNLOAD · PUBLIC ALPHA</p>
-          <div class="entry-rule"></div><div class="entry-tabs"><button data-action="entry-login" aria-pressed="true">Sign in</button><button data-action="entry-register" aria-pressed="false">Create account</button><button data-action="entry-guest" aria-pressed="false">Guest</button></div><div id="password-row" hidden><label class="field-label" for="server-password">SERVER PASSWORD</label><input id="server-password" type="password" autocomplete="current-password"></div><div id="account-content">${this.accountForm('login', 'entry')}</div><form id="join-form" hidden><label class="field-label" for="player-name">YOUR ROLEPLAY NAME</label><input id="player-name" name="name" minlength="2" maxlength="24" required autocomplete="nickname" placeholder="Choose a name" value="${escape(localStorage.getItem('openrp-name') ?? '')}"><button id="join-button" class="primary join-button" type="submit"><span>Enter as guest</span><span>↗</span></button><p class="account-help">Create an account later to keep this guest's belongings across browsers.</p></form>
-          <p class="entry-consent">By joining, follow the <a href="/rules.html" target="_blank" rel="noopener">community rules</a>. Text chat is logged. <a href="/rules.html#privacy" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/DevanMetz/openrp" target="_blank" rel="noopener">Source</a></p><p id="join-status" class="entry-status" role="status">Connecting to the district…</p><div class="entry-options"><button data-menu="help">How to play <span>↗</span></button><button data-menu="settings">Settings <span>⚙</span></button></div>
+        <header class="entry-header"><div class="version">ALPHA ${VERSION}</div></header>
+        <div class="entry-heading"><h1>VIBE <span>TRIBE</span></h1><p class="entry-tagline">Meet the people building here.</p></div>
+        <div class="entry-panel">
+          <div class="entry-tabs" role="group" aria-label="How to join"><button data-action="entry-login" aria-pressed="true">Sign in</button><button data-action="entry-register" aria-pressed="false">Create account</button><button data-action="entry-guest" aria-pressed="false">Guest</button></div><div id="password-row" hidden><label class="field-label" for="server-password">SERVER PASSWORD</label><input id="server-password" type="password" autocomplete="current-password"></div><div id="account-content">${this.accountForm('login', 'entry')}</div><form id="join-form" hidden><label class="field-label" for="player-name">DISPLAY NAME</label><input id="player-name" name="name" minlength="2" maxlength="24" required autocomplete="nickname" placeholder="Choose a name" value="${escape(browserStorage.get('name') ?? '')}"><button id="join-button" class="primary join-button" type="submit"><span>Enter as guest</span><span>↗</span></button><p class="account-help">Create an account later to keep this guest's belongings across browsers.</p></form>
+          <p class="entry-consent">By joining, follow the <a href="/rules.html" target="_blank" rel="noopener">community rules</a>. Text chat is logged. <a href="/rules.html#privacy" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/DevanMetz/openrp" target="_blank" rel="noopener">Source</a></p><p id="join-status" class="entry-status" role="status">Connecting to the district…</p><div class="entry-options"><button data-menu="help">How to play <span aria-hidden="true">↗</span></button><button data-menu="settings">Settings <span aria-hidden="true">⚙</span></button></div>
         </div>
-        <div class="entry-location"><span class="location-line"></span><span>01 / UNION SQUARE<small>A city with room for you.</small></span></div>
-        <footer class="entry-footer"><span>JOBS. PROPERTY. PHYSICS. POSSIBILITIES.</span><span>DESKTOP · KEYBOARD & MOUSE</span></footer>
       </section>
       <div id="hud" hidden>
-        <div class="hud-top"><div class="district-label"><span class="status-dot"></span><span id="district">Union Square</span><small>UNION DISTRICT</small></div><div class="server-chip"><span id="online">ONLINE</span><i></i><span id="ping">— ms</span></div></div>
+        <div class="hud-top"><div class="district-label"><span class="status-dot"></span><span id="district">Union Square</span><small>VIBE TRIBE</small></div><div class="district-top-actions"><button data-menu="market">Market</button><div id="admin-hud"></div><div class="server-chip"><span id="online">ONLINE</span><i></i><span id="ping">— ms</span></div></div></div>
         <div id="voice-hud" class="voice-hud"><button data-menu="settings" aria-label="Voice settings"><kbd>V</kbd><span id="voice-hint">Enable microphone</span><span class="voice-meter"><i id="voice-level"></i></span></button><div id="voice-speakers" hidden></div></div>
         <div id="lockdown" hidden>⚠ CITY LOCKDOWN <span>Return to your property. Follow Civil Protection instructions.</span></div>
         <div id="vote-banner" hidden></div>
         <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmarker" hidden>×</div>
         <div id="target" hidden><div id="target-title"></div><div id="target-detail"></div><div id="target-hint"></div></div>
         <div id="progress" hidden><span></span><progress max="1" value="0"></progress></div>
-        <div class="hud-bottom"><section class="vitals"><div class="identity"><span id="job-marker"></span><span id="hud-name">Citizen</span><small id="hud-job">Citizen</small></div><div class="wallet"><span id="money">$1,500</span><div><span id="salary">+$45</span><small id="payday">PAYDAY IN 60s</small></div></div><div class="bars"><div class="bar-item"><span>+</span><div><i id="health-bar"></i></div><b id="health">100</b></div><div class="bar-item armor"><span>◇</span><div><i id="armor-bar"></i></div><b id="armor">0</b></div><div class="bar-item hunger"><span>◒</span><div><i id="hunger-bar"></i></div><b id="hunger">100</b></div></div><div id="status-flags"></div></section>
-          <div class="quick-keys"><button data-menu="jobs"><kbd>F4</kbd> Roleplay</button><button data-menu="build"><kbd>Q</kbd> Build</button><button data-menu="help"><kbd>F1</kbd> Help</button></div>
+        <div class="hud-bottom"><section class="vitals"><div class="identity"><span id="job-marker"></span><span id="hud-name">Resident</span><span id="district-coins" class="district-coins"></span><small id="hud-job">Citizen</small></div><div class="wallet"><span id="money">$1,500</span><div><span id="salary">+$45</span><small id="payday">PAYDAY IN 60s</small></div></div><div class="bars"><div class="bar-item"><span>+</span><div><i id="health-bar"></i></div><b id="health">100</b></div><div class="bar-item armor"><span>◇</span><div><i id="armor-bar"></i></div><b id="armor">0</b></div><div class="bar-item hunger"><span>◒</span><div><i id="hunger-bar"></i></div><b id="hunger">100</b></div></div><div id="status-flags"></div></section>
+          <nav class="quick-keys" aria-label="District shortcuts">
+            <button class="quick-map" data-menu="map"><kbd>M</kbd> Map</button>
+            <button id="hud-drone-view" type="button" data-action="drone-view" aria-keyshortcuts="K" hidden><kbd aria-hidden="true">K</kbd> Drone view</button>
+            <button data-action="phone-open"><kbd>P</kbd> Phone</button>
+            <button data-menu="fov" aria-label="Adjust field of view"><kbd>F2</kbd> FOV</button>
+            <button data-menu="pause"><kbd>Esc</kbd> Menu</button>
+          </nav>
           <section class="weapon-hud"><div id="weapon-name">KEYS</div><div id="ammo"></div><small id="weapon-tip">LMB use · RMB lock</small></section>
         </div>
-        <div class="minimap-wrap"><canvas id="minimap" width="300" height="240" aria-label="District minimap"></canvas><span>N ↑</span></div>
-        <div id="weapon-strip"></div><div id="chat" class="chat"><div id="chat-lines" aria-live="polite"></div><form id="chat-form" hidden><span id="chat-channel">LOCAL</span><input id="chat-input" maxlength="240" autocomplete="off" aria-label="Chat message" placeholder="Message nearby players, or /ooc for everyone"><kbd>↵</kbd></form></div>
+        <button class="minimap-wrap" data-menu="map" aria-label="Open district map (M)" title="Open district map (M)"><canvas id="minimap" width="288" height="288" aria-hidden="true"></canvas><span>N</span><kbd>M</kbd></button>
+        <div id="weapon-strip"></div><div id="chat" class="chat"><div id="chat-lines" aria-live="polite"></div><form id="chat-form" hidden><span id="chat-channel">LOCAL</span><input id="chat-input" maxlength="240" autocomplete="off" aria-label="Chat message" placeholder="Message nearby players, or /ooc for everyone"><button type="submit" aria-label="Send message">Send <kbd aria-hidden="true">↵</kbd></button></form></div>
         <div id="death" hidden></div><div id="damage" aria-hidden="true"></div>
       </div>
-      <div id="overlay" class="overlay" hidden><section class="modal" role="dialog" aria-modal="true" aria-label="Game menu"><header class="modal-top"><div class="mini-brand">OPEN<span>RP</span></div><span id="modal-subtitle">UNION DISTRICT</span><button id="close-menu" class="close-button" aria-label="Close menu">✕ <kbd>ESC</kbd></button></header><div class="modal-body"><nav id="menu-nav"></nav><main id="menu-content" tabindex="0" aria-label="Menu content"></main></div><footer class="modal-footer"><span id="menu-footer">Your city. Your rules.</span><span>OPENRP ${VERSION}</span></footer></section></div>
+      <div id="overlay" class="overlay" hidden>
+        <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <header class="modal-top"><strong id="modal-title">District menu</strong><button id="map-drone-view" type="button" data-action="drone-view" aria-keyshortcuts="K" hidden>Drone view</button><button id="close-menu" class="close-button" aria-label="Close menu">✕ <kbd aria-hidden="true">Esc</kbd></button></header>
+          <div class="modal-body"><nav id="menu-nav" aria-label="District menu"></nav><main id="menu-content" tabindex="0" aria-label="Menu content"></main></div>
+          <div id="menu-notice-slot"></div><footer id="menu-footer" class="modal-footer" hidden></footer>
+        </section>
+      </div>
       <div class="hud-feed">
         <button id="contract-hud" class="contract-hud" data-menu="contracts" hidden aria-label="Open active contract"><span class="eyebrow">ACTIVE CONTRACT</span><strong id="contract-hud-target"></strong><span id="contract-hud-detail"></span><small>F4 → Contracts for details</small></button>
         <div id="notices" aria-live="polite"></div>
       </div>`;
     this.root.addEventListener('click', (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLElement>(
-        '[data-menu], [data-action], [data-job]',
+      const button = (event.target as Element).closest<HTMLButtonElement>(
+        'button[data-menu], button[data-action], button[data-job]',
       );
-      if (!button || (button instanceof HTMLButtonElement && button.disabled)) return;
+      if (!button || button.disabled) return;
       if (button.dataset.menu) this.open(button.dataset.menu);
       if (button.dataset.job) {
         this.selectedJob = button.dataset.job as JobId;
@@ -200,7 +251,7 @@ export class UI {
       if (!key) return;
       if (key === 'quality') this.settings.quality = input.value as Settings['quality'];
       else this.settings[key] = Number(input.value);
-      localStorage.setItem('openrp-settings', JSON.stringify(this.settings));
+      browserStorage.set('settings', JSON.stringify(this.settings));
       this.onSettings();
       const out = input.parentElement?.querySelector('output');
       if (out)
@@ -236,8 +287,18 @@ export class UI {
     return document.getElementById(id)!;
   }
   accountForm(action: 'login' | 'register', scope: string): string {
-    const saved = localStorage.getItem('openrp-account');
-    return `${action === 'login' && saved && localStorage.getItem('openrp-account-token') ? `<button class="account-resume" data-action="account-resume">Continue as ${escape(saved)} ↗</button>` : ''}<form class="account-form" data-account="${action}"><label class="field-label" for="account-${scope}-username">USERNAME</label><input id="account-${scope}-username" name="username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{2,23}" required placeholder="Your username" value="${escape(action === 'login' ? (saved ?? '') : '')}"><label class="field-label" for="account-${scope}-password">PASSWORD</label><input id="account-${scope}-password" name="password" type="password" autocomplete="${action === 'register' ? 'new-password' : 'current-password'}" minlength="15" maxlength="128" required placeholder="${action === 'register' ? 'A passphrase of 15+ characters' : 'Your password'}"><p class="account-help">${action === 'register' ? 'Only a username and password. Your current guest’s belongings come with you.' : 'Restore your inventory, props and properties on any browser.'}</p><button class="primary join-button" type="submit" ${this.accountBusy ? 'disabled' : ''}>${action === 'register' ? 'Create account & enter' : 'Sign in'} <span>↗</span></button></form>`;
+    const register = action === 'register';
+    const id = `account-${scope}`;
+    return `<form class="account-form" data-account="${action}">
+      <label class="field-label" for="${id}-username">Username</label>
+      <input id="${id}-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+        minlength="${ACCOUNT_USERNAME_MIN}" maxlength="${ACCOUNT_USERNAME_MAX}" required placeholder="Your username"${register ? ` aria-describedby="${id}-username-help"` : ''}>
+      ${register ? `<p id="${id}-username-help" class="account-help">${ACCOUNT_USERNAME_MIN}–${ACCOUNT_USERNAME_MAX} characters. Letters, numbers, spaces, dots, underscores and hyphens.</p>` : ''}
+      <label class="field-label" for="${id}-password">Password</label>
+      <input id="${id}-password" name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}"
+        minlength="${ACCOUNT_PASSWORD_MIN}" maxlength="128" required placeholder="${register ? 'At least ' + ACCOUNT_PASSWORD_MIN + ' characters' : 'Your password'}">
+      <button class="primary join-button" type="submit" ${this.accountBusy ? 'disabled' : ''}>${register ? 'Create account & enter' : 'Sign in'} <span aria-hidden="true">↗</span></button>
+    </form>`;
   }
   entryMode(mode: 'login' | 'register' | 'guest'): void {
     this.el('join-form').hidden = mode !== 'guest';
@@ -249,7 +310,7 @@ export class UI {
   setAccountBusy(busy: boolean): void {
     this.accountBusy = busy;
     for (const button of this.root.querySelectorAll<HTMLButtonElement>(
-      '.account-form button, .entry-tabs button, .account-resume',
+      '.account-form button, .entry-tabs button',
     ))
       button.disabled = busy;
   }
@@ -271,7 +332,23 @@ export class UI {
     document.body.classList.add('playing');
     this.close(false);
   }
+  setDroneAvailable(available: boolean): void {
+    if (this.droneAvailable === available) return;
+    this.droneAvailable = available;
+    this.el('hud-drone-view').hidden = !available;
+    this.el('map-drone-view').hidden = !available;
+  }
+
+  setAdmin(admin: boolean): void {
+    this.isAdmin = admin;
+    this.el('admin-hud').innerHTML = admin
+      ? '<button type="button" data-menu="admin" aria-keyshortcuts="F3">Admin panel <span data-studio-review-count hidden></span> <kbd>F3</kbd></button>'
+      : '';
+  }
   clearSession(): void {
+    this.setAdmin(false);
+    this.setDroneAvailable(false);
+    this.studio.reset();
     this.closeChat(false);
     this.input('chat-input').value = '';
     this.el('chat-lines').replaceChildren();
@@ -298,27 +375,60 @@ export class UI {
     this.close(false);
     this.status(reason);
   }
+  showTownDialog(message: Extract<GameEvent, { type: 'town-dialog' }>): void {
+    this.townDialog = message;
+    this.open('town-dialog');
+  }
+
+  setHouseRequests(requests: HouseRequestView[]): void {
+    this.houseRequests = requests;
+    if (this.menu) this.renderNavigation();
+    if (this.menu === 'house' || this.menu === 'players') this.renderMenu();
+  }
+
+  showRoom(id: string): void {
+    this.roomId = id;
+    this.open('room');
+  }
+
+  showHouse(id: string): void {
+    this.houseId = id;
+    this.open('house');
+  }
+
   open(menu: string, target?: AimTarget): void {
-    if (this.menu === menu && !target) {
-      this.close();
-      return;
-    }
+    if (menu === 'admin' && !this.isAdmin) return;
+    if (this.menu === menu && !target && menu !== 'house' && menu !== 'room' && menu !== 'town-dialog') return;
     this.closeChat(false);
     const opening = !this.menu;
-    if (opening)
+    const changingPage = this.menu !== menu;
+    if (opening) {
       this.menuOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      this.el('menu-notice-slot').append(this.el('notices'));
+    }
     this.menu = menu;
+    this.el('overlay').dataset.page = menu;
     if (menu === 'context') this.contextTarget = target ?? this.aim;
     this.el('overlay').hidden = false;
     this.onMenu();
     this.renderMenu();
-    if (opening) this.el('close-menu').focus({ preventScroll: true });
+    if (changingPage) this.el('menu-content').scrollTop = 0;
     for (const id of ['entry', 'hud', 'viewport', 'contract-hud']) this.el(id).inert = true;
+    if (opening || !this.el('overlay').contains(document.activeElement))
+      this.el('close-menu').focus({ preventScroll: true });
   }
   close(resume = true): void {
     const wasOpen = !!this.menu;
     this.menu = '';
+    delete this.el('overlay').dataset.page;
+    this.atlasView = undefined;
+    this.houseId = this.houseOccupant = this.roomId = undefined;
+    this.townDialog = undefined;
+    this.studioView = undefined;
+    this.studio.clearProviderInputs();
+    this.services.reset();
     this.el('overlay').hidden = true;
+    if (wasOpen) this.root.querySelector('.hud-feed')!.append(this.el('notices'));
     for (const id of ['entry', 'hud', 'viewport', 'contract-hud']) this.el(id).inert = false;
     if (wasOpen && this.menuOpener?.isConnected && this.menuOpener.getClientRects().length)
       this.menuOpener.focus({ preventScroll: true });
@@ -362,7 +472,7 @@ export class UI {
     };
     this.text(
       'chat-channel',
-      labels[command] ?? (command.startsWith('/') ? 'COMMAND' : `LOCAL · ${CHAT_RANGES.local}m`),
+      this.meetupGroup?.name ?? labels[command] ?? (command.startsWith('/') ? 'COMMAND' : `LOCAL · ${CHAT_RANGES.local}m`),
     );
   }
   closeChat(resume = true): void {
@@ -411,6 +521,7 @@ export class UI {
     this.text('online', `${state.players.length} ONLINE`);
     this.text('ping', `${ping} ms`);
     this.text('hud-name', p.name);
+    this.text('district-coins', districtDollars(p.money));
     this.text('hud-job', p.jobTitle ?? job.name);
     this.el('hud-job').title = job.name;
     this.el('job-marker').style.background = job.color;
@@ -474,64 +585,71 @@ export class UI {
     this.root.querySelectorAll<HTMLElement>('[data-contract-end]').forEach((el) => {
       el.textContent = `${Math.max(0, Math.ceil((Number(el.dataset.contractEnd) - state.time) / 1000))}s`;
     });
-    const menuKey = JSON.stringify([
-      p.job,
-      p.jobTitle,
-      p.money,
-      p.weapon,
-      p.pocket,
-      p.evidence,
-      p.weapons,
-      giveNearby,
-      resident && distance(eyes(p), eyes(resident)) <= 3,
-      resident?.evidence?.length,
-      state.players.map((v) => [
-        v.id,
-        v.name,
-        v.job,
-        v.jobTitle,
-        v.deadUntil,
-        v.arrestedUntil,
-        v.wantedUntil,
-        v.wantedReason,
-        v.warrantUntil,
-        v.license,
-      ]),
-      state.vote,
-      state.entities.length,
-      state.doors,
-      state.laws,
-      state.lockdown,
-    ]);
-    if (
-      this.menu &&
-      this.lastMenuKey !== menuKey &&
-      (residentMenu ||
-        this.menu === 'contracts' ||
-        !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? ''))
-    ) {
-      this.lastMenuKey = menuKey;
-      // Keep resident details and permissions live without discarding a typed amount or reason.
-      const focused = document.activeElement;
-      const fields = residentMenu
-        ? [...this.el('menu-content').querySelectorAll('input')].map((input) => ({
-            id: input.id,
-            value: input.value,
-            start: input.selectionStart,
-            end: input.selectionEnd,
-          }))
-        : [];
-      this.renderMenu();
-      for (const field of fields) {
-        const input = document.getElementById(field.id) as HTMLInputElement | null;
-        if (!input) continue;
-        input.value = field.value;
-        if (focused?.id === field.id && !input.disabled) {
-          input.focus({ preventScroll: true });
-          if (field.start !== null && field.end !== null) input.setSelectionRange(field.start, field.end);
+    if (snapshotMenus.has(this.menu)) {
+      const menuKey = JSON.stringify([
+        p.job,
+        p.jobTitle,
+        p.money,
+        p.weapon,
+        p.pocket,
+        p.evidence,
+        p.weapons,
+        giveNearby,
+        resident && distance(eyes(p), eyes(resident)) <= 3,
+        resident?.evidence?.length,
+        state.players.map((v) => [
+          v.id,
+          v.name,
+          v.job,
+          v.jobTitle,
+          v.deadUntil,
+          v.arrestedUntil,
+          v.wantedUntil,
+          v.wantedReason,
+          v.warrantUntil,
+          v.license,
+        ]),
+        state.vote,
+        state.entities.length,
+        state.doors,
+        state.laws,
+        state.lockdown,
+      ]);
+      if (
+        this.lastMenuKey !== menuKey &&
+        (residentMenu ||
+          this.menu === 'contracts' ||
+          !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? ''))
+      ) {
+        this.lastMenuKey = menuKey;
+        // Keep resident details and permissions live without discarding a typed amount or reason.
+        const focused = document.activeElement;
+        const fields = residentMenu
+          ? [...this.el('menu-content').querySelectorAll('input')].map((input) => ({
+              id: input.id,
+              value: input.value,
+              start: input.selectionStart,
+              end: input.selectionEnd,
+            }))
+          : [];
+        this.renderMenu();
+        for (const field of fields) {
+          const input = document.getElementById(field.id) as HTMLInputElement | null;
+          if (!input) continue;
+          input.value = field.value;
+          if (focused?.id === field.id && !input.disabled) {
+            input.focus({ preventScroll: true });
+            if (field.start !== null && field.end !== null) input.setSelectionRange(field.start, field.end);
+          }
         }
       }
     }
+    if (this.menu === 'house') {
+      const door = state.doors.find((candidate) => candidate.id === this.houseId);
+      const occupant = (door?.ownerName ?? door?.owner ?? '') + ':' + (door?.coowners.join(',') ?? '');
+      if (this.houseOccupant !== occupant) this.renderHouse();
+    }
+    if (this.menu === 'insights') this.updateInsights();
     this.drawMap();
   }
   target(target?: AimTarget): void {
@@ -620,11 +738,55 @@ export class UI {
   private voiceControls(): string {
     return `<section class="voice-settings"><h3>Proximity voice</h3><p>Enable your microphone, return to the streets, then <kbd>hold V</kbd> to talk. Players within 28 metres can hear you. Release V to stop. Sound follows their position and fades with distance.</p><div class="voice-actions"><button data-action="voice-mic">Enable microphone</button><button data-action="voice-deafen">Mute all voice</button></div><p class="muted">Your mic starts off. Menus, chat, losing focus and respawning stop transmission. Mute individual players in Tab. Headphones help prevent echo.</p></section>`;
   }
+  private renderNavigation(): void {
+    const nav = this.el('menu-nav');
+    nav.hidden = ['map', 'house', 'room', 'fov', 'media', 'island', 'town-dialog'].includes(this.menu);
+    if (nav.hidden) return;
+    const mode = this.playing ? (this.isAdmin ? 'admin' : 'playing') : 'entry';
+    if (nav.dataset.mode !== mode) {
+      const groups: [string, string][][] = this.playing
+        ? [
+            [['map', 'Map'], ['players', 'People'], ['insights', 'Insights']],
+            [['studio', 'Room Studio'], ['market', 'Market'], ['bank', 'Bank']],
+            [['account', 'Account'], ...(this.isAdmin ? [['admin', 'Admin panel'] as [string, string]] : [])],
+            [['help', 'Controls'], ['settings', 'Settings']],
+          ]
+        : [[['help', 'Controls'], ['settings', 'Settings']]];
+      nav.dataset.mode = mode;
+      nav.innerHTML = groups.map((pages) => '<div class="menu-nav-group">' +
+        pages.map(([page, label]) => '<button type="button" data-menu="' + page + '">' + label +
+          '</button>').join('') + '</div>').join('');
+    }
+    for (const button of nav.querySelectorAll<HTMLButtonElement>('button[data-menu]')) {
+      if (button.dataset.menu === this.menu) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+      if (button.dataset.menu === 'players') {
+        const pending = this.houseRequests.length;
+        const label = pending ? 'People (' + pending + ')' : 'People';
+        if (button.textContent !== label) button.textContent = label;
+      }
+    }
+  }
+
   renderMenu(): void {
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const hadFocus = !!focused && this.el('overlay').contains(focused);
-    const guideTopics = [...this.el('menu-content').querySelectorAll<HTMLDetailsElement>('.guide-topic')];
-    const openTopics = new Set(guideTopics.filter((topic) => topic.open).map((topic) => topic.id));
+    this.renderNavigation();
+    this.el('menu-footer').hidden = this.menu !== 'map';
+    this.text('modal-title', this.playing ? 'District menu' : 'Vibe Tribe');
+    if (this.menu === 'map') {
+      this.renderDistrictMap();
+      return;
+    }
+    this.atlasView = undefined;
+    if (this.menu === 'house') {
+      this.renderHouse();
+      return;
+    }
+    if (this.menu === 'room') {
+      this.renderRoom();
+      return;
+    }
     // Private contract events and public snapshots can both replace an unfinished offer.
     const contractDraft =
       this.menu === 'contracts'
@@ -636,19 +798,6 @@ export class UI {
         : [];
     const p = this.player,
       s = this.state;
-    const pages = this.playing
-      ? ['jobs', 'shop', 'pocket', 'contracts', 'build', 'laws', 'players', 'account', 'help', 'settings']
-      : ['help', 'settings'];
-    this.el('menu-nav').innerHTML = pages
-      .map(
-        (page) =>
-          `<button data-menu="${page}" class="${this.menu === page ? 'active' : ''}"><span>${icons[page]}</span>${{ jobs: 'Jobs', shop: 'Shop', pocket: 'Pocket', contracts: 'Contracts', build: 'Build', laws: 'City laws', players: 'Players', account: 'Account', help: 'Field guide', settings: 'Settings' }[page]}</button>`,
-      )
-      .join('');
-    this.text(
-      'menu-footer',
-      p ? `${p.name} · ${JOBS[p.job].name} · ${money(p.money)}` : 'Keyboard & mouse required',
-    );
     let html = '';
     if (this.menu === 'contracts' && p && s) {
       const options = (players: Player[]) =>
@@ -661,7 +810,7 @@ export class UI {
       html = `<div class="section-heading"><span class="eyebrow">UNDERWORLD WORK</span><h2>Contracts.</h2><p>Fund an offer while standing within 3 metres of a hitman with a clear view. Offers expire after 30 seconds; accepted contracts last ten minutes. City laws still apply.</p></div><h3>Your offers and assignments</h3>${this.contracts.length ? this.contracts.map((c) => `<article class="catalog-card pocket-card"><h3>${escape(c.targetName)}</h3><p>Customer: ${escape(c.customerName)}<br>Hitman: ${escape(c.hitmanName)}</p><p>${money(c.price)} reserved · ${c.status === 'offered' ? 'Awaiting acceptance' : c.status === 'active' ? 'Active assignment' : c.status === 'refund' ? 'Refund waiting for wallet space' : 'Payout waiting for wallet space'}${['offered', 'active'].includes(c.status) ? ` · <span data-contract-end="${c.expires}">${Math.max(0, Math.ceil((c.expires - s.time) / 1000))}s</span>` : ''}</p><div class="context-actions">${c.hitman === p.id && c.status === 'offered' ? `<button data-action="contract-accept" data-target="${c.id}">Accept contract</button>` : ''}${['offered', 'active'].includes(c.status) ? `<button data-action="contract-cancel" data-target="${c.id}">Cancel and refund</button>` : ''}</div></article>`).join('') : '<p>No offers or assignments. Completed payments leave this list.</p>'}<section class="evidence-section"><h3>Request a contract</h3><p>Payment is reserved immediately. Cancellation, expiry or participant departure refunds the customer. Only the assigned hitman’s kill earns payment. Customer requests have a five-minute cooldown.</p>${hitmen.length ? `<form data-contract-request><label class="field-label" for="contract-hitman">HITMAN</label><select id="contract-hitman" name="hitman" required><option value="" disabled selected>Choose a hitman</option>${options(hitmen)}</select><label class="field-label" for="contract-target">TARGET</label><select id="contract-target" name="target" required><option value="" disabled selected>Choose a resident</option>${options(s.players.filter((v) => v.id !== p.id && !v.deadUntil && !v.arrestedUntil))}</select><label class="field-label" for="contract-price">PAYMENT IN DOLLARS</label><input id="contract-price" name="price" type="number" min="250" max="${Math.min(50000, p.money)}" value="${Math.min(500, p.money)}" step="1" required><p class="muted">The customer, hitman and target must be different residents.</p><button id="contract-submit" type="submit" ${p.deadUntil || p.arrestedUntil || p.money < 250 ? 'disabled' : ''}>Fund offer</button></form>` : '<p>No available hitmen. A resident can choose Hitman in Jobs.</p>'}</section>`;
     }
     if (this.menu === 'pause')
-      html = `<div class="section-heading"><span class="eyebrow">UNION DISTRICT</span><h2>You’re still in the city.</h2><p>Multiplayer continues while this menu is open.</p></div><button class="primary" data-action="resume">Return to the streets ↗</button><div class="pause-links"><button data-menu="jobs">Find a job</button><button data-menu="build">Build something</button><button data-menu="help">Read the field guide</button></div><p class="muted">Invite friends with this server address: <code>${escape(location.origin)}</code></p>${this.voiceControls()}`;
+      html = `<section class="pause-panel"><h2>Explore Vibe Tribe</h2><div class="pause-actions"><button class="primary" data-action="resume">Enter district <span aria-hidden="true">↗</span></button></div><p class="muted">Invite friends with this server address <code>${escape(location.origin)}</code></p></section>`;
     if (this.menu === 'jobs' && p && s) {
       const job = JOBS[this.selectedJob],
         count = s.players.filter((v) => v.job === this.selectedJob).length;
@@ -735,25 +884,71 @@ export class UI {
       html = `<div class="section-heading"><span class="eyebrow">MUNICIPAL NOTICEBOARD</span><h2>The law of the district.</h2><p>Mayor: ${escape(s.players.find((v) => v.job === 'mayor')?.name ?? 'Office vacant')}</p></div><div class="laws-list">${s.laws.map((law, i) => `<div><span>${String(i + 1).padStart(2, '0')}</span><p>${escape(law)}</p></div>`).join('')}</div><p class="muted">${s.lockdown ? 'A citywide lockdown is in effect.' : 'The district is open. No lockdown is in effect.'}</p>${p.job === 'mayor' ? '<div class="command-field"><input id="new-law" maxlength="120" placeholder="Write a new city law" aria-label="New city law"><button data-action="add-law">Add law</button></div><div class="tool-buttons"><button data-action="lockdown">Toggle lockdown</button><button data-action="reset-laws">Restore default laws</button></div>' : ''}${this.voteHtml()}`;
     if (this.menu === 'players' && s)
       html = `<div class="section-heading"><span class="eyebrow">${escape(this.serverName)}</span><h2>The people make the city.</h2><p>${s.players.length} residents connected · Select a name to interact.</p></div><div class="scoreboard"><div class="score-head"><span>RESIDENT</span><span>OCCUPATION</span><span>STATUS</span><span>VOICE</span></div>${s.players.map((v) => `<div class="score-row"><span><i style="background:${JOBS[v.job].color}"></i>${v.id === p?.id ? `${escape(v.name)} <small>YOU</small>` : `<button class="resident-link" data-action="resident" data-target="${v.id}" aria-label="View ${escape(v.name)}">${escape(v.name)} <span aria-hidden="true">↗</span></button>`}</span><span style="color:${JOBS[v.job].color}">${v.jobTitle ? `${escape(v.jobTitle)}<small>${JOBS[v.job].name}</small>` : JOBS[v.job].name}</span><span>${v.deadUntil ? 'Respawning' : v.arrestedUntil ? 'In custody' : v.wantedUntil ? 'Wanted' : 'In the district'}<small class="voice-speaking-label" data-voice-speaker="${v.id}"></small></span><span>${v.id === p?.id ? '<small>YOU</small>' : `<button class="voice-mute" data-action="voice-mute" data-target="${v.id}">Mute</button>`}</span></div>`).join('')}</div><p class="muted">Hold V for proximity voice after enabling your microphone in Settings. Mute controls only affect what you hear. Text chat: Y, /ooc for everyone, /g for your job group.</p>`;
+    if (this.menu === 'players') {
+      html += '<section class="resident-tools"><div><h3>House access requests</h3>' +
+        this.renderRequests(this.houseRequests) +
+        '</div><div><h3>Emotes</h3><div class="house-actions">' +
+        '<button data-action="emote" data-target="wave">Wave</button>' +
+        '<button data-action="emote" data-target="cheer">Cheer</button>' +
+        '<button data-action="emote" data-target="salute">Salute</button></div></div></section>';
+    }
     if (this.menu === 'context') html = this.contextHtml();
+    if (this.menu === 'admin' && this.isAdmin)
+      html =
+        '<div class="section-heading"><h2>Admin panel</h2></div>' +
+        '<section class="studio-box"><h3>Day &amp; night</h3><p>Daylight lasts 20 minutes. The sun sets gradually.</p>' +
+        '<div class="house-actions"><button data-action="district-clock" data-target="day">Start sunrise</button>' +
+        '<button data-action="district-clock" data-target="night">Start sunset</button></div></section>' +
+        '<div class="house-actions"><button data-menu="studio">Room reviews</button><button data-menu="bank">Bank grants</button></div>';
+    if (this.menu === 'town-dialog' && this.townDialog)
+      html =
+        '<div class="section-heading"><p class="eyebrow">' +
+        escape(this.townDialog.role) +
+        '</p><h2>' +
+        escape(this.townDialog.name) +
+        '</h2></div><p>' +
+        escape(this.townDialog.text) +
+        '</p>' +
+        (this.townDialog.reward
+          ? '<p class="house-badge">+' + districtDollars(this.townDialog.reward) + '</p>'
+          : '') +
+        (this.townDialog.name === 'Mayor Sable' ? this.services.mayor() : '') +
+        '<div class="house-actions"><button class="primary" data-action="resume">Continue</button></div>';
+    if (this.menu === 'insights') html = insightsFrame;
+    if (this.menu === 'studio' || this.menu === 'market')
+      html = (this.menu === 'market' ? '<div class="studio-workspace" data-economy-market></div>' : '') +
+        '<div class="studio-workspace" data-studio-page="' + this.menu + '"></div>';
+    if (this.menu === 'bank') html = '<div class="studio-workspace" data-economy-bank></div>';
+    if (this.menu === 'media') html = this.media.render();
+    if (this.menu === 'island') html = this.venues.site === ARENA.id ? this.renderTournament() : this.venues.render(
+      Boolean(p?.admin), p?.id,
+      this.services.view?.products.some((product) => product.id === this.venues.site && product.owned) ?? false,
+    );
+    if (this.menu === 'fov') html = `<section class="studio-box"><h2>Field of view</h2><div class="settings-list">
+      <label>First person<output>${this.settings.fov}</output><input aria-label="First-person field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label>
+      <label>Third person<output>${this.settings.thirdFov}</output><input aria-label="Third-person field of view" data-setting="thirdFov" type="range" min="50" max="105" step="1" value="${this.settings.thirdFov}"></label></div><p>Press B to switch camera.</p></section>`;
     if (this.menu === 'account')
       html = this.username
         ? `<div class="section-heading"><span class="eyebrow">YOUR ACCOUNT</span><h2>${escape(this.username)}</h2><p>Your inventory, props and property belong to this account. Sign in with this username and password on another browser to continue.</p></div><button data-action="account-signout">Sign out</button>`
         : `<div class="section-heading"><span class="eyebrow">SAVE YOUR RESIDENT</span><h2>Make yourself at home.</h2><p>Create an account to keep this guest’s inventory, props and property across browsers.</p></div>${this.accountForm('register', 'menu')}<button class="subtle" data-action="account-signout">Return to sign in</button>`;
-    if (this.menu === 'help') html = guideHtml(this.playing);
+    if (this.menu === 'help') html = guideHtml();
     if (this.menu === 'settings')
-      html = `<div class="section-heading"><span class="eyebrow">MAKE IT YOURS</span><h2>Settings.</h2><p>Saved on this browser.</p></div><div class="settings-list"><label>Sound volume<output>${Math.round(this.settings.volume * 100)}%</output><input aria-label="Sound volume" data-setting="volume" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></label><label>Voice volume<output>${Math.round(this.settings.voiceVolume * 100)}%</output><input aria-label="Voice volume" data-setting="voiceVolume" type="range" min="0" max="1" step="0.05" value="${this.settings.voiceVolume}"></label><label>Mouse sensitivity<output>${this.settings.sensitivity}</output><input aria-label="Mouse sensitivity" data-setting="sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="${this.settings.sensitivity}"></label><label>Field of view<output>${this.settings.fov}</output><input aria-label="Field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label><label>Graphics quality<select aria-label="Graphics quality" data-setting="quality"><option value="high" ${this.settings.quality === 'high' ? 'selected' : ''}>High · soft shadows</option><option value="low" ${this.settings.quality === 'low' ? 'selected' : ''}>Low · better performance</option></select></label></div><p class="muted">For smoother play on integrated graphics, choose Low. A mouse and keyboard are required.</p>${this.voiceControls()}`;
-    this.el('menu-content').innerHTML = html;
+      html = `<div class="section-heading"><span class="eyebrow">MAKE IT YOURS</span><h2>Settings.</h2><p>Saved on this browser.</p></div><div class="settings-list"><label>Sound volume<output>${Math.round(this.settings.volume * 100)}%</output><input aria-label="Sound volume" data-setting="volume" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></label><label>Voice volume<output>${Math.round(this.settings.voiceVolume * 100)}%</output><input aria-label="Voice volume" data-setting="voiceVolume" type="range" min="0" max="1" step="0.05" value="${this.settings.voiceVolume}"></label><label>Mouse sensitivity<output>${this.settings.sensitivity}</output><input aria-label="Mouse sensitivity" data-setting="sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="${this.settings.sensitivity}"></label><label>Field of view<output>${this.settings.fov}</output><input aria-label="Field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label><label>Third-person field of view<output>${this.settings.thirdFov}</output><input aria-label="Third-person field of view" data-setting="thirdFov" type="range" min="50" max="105" step="1" value="${this.settings.thirdFov}"></label><label>Graphics quality<select aria-label="Graphics quality" data-setting="quality"><option value="high" ${this.settings.quality === 'high' ? 'selected' : ''}>High · soft shadows</option><option value="low" ${this.settings.quality === 'low' ? 'selected' : ''}>Low · better performance</option></select></label></div><p class="muted">For smoother play on integrated graphics, choose Low. A mouse and keyboard are required.</p>${this.voiceControls()}`;
+    const content = this.el('menu-content');
+    // Keep the live Studio mount when menu metadata or account state changes.
+    if (this.menu !== 'studio' || !content.querySelector(':scope > [data-studio-page="studio"]'))
+      content.innerHTML = html;
+    this.studio.render();
+    this.services.render();
+    if (this.menu === 'media') this.media.updateTitle();
+    if (this.menu === 'island') this.venues.bindPen();
+    if (this.menu === 'insights') this.updateInsights();
     for (const draft of contractDraft) {
       const field = document.getElementById(draft.id);
       if (field instanceof HTMLSelectElement)
         field.value = [...field.options].some((option) => option.value === draft.value) ? draft.value : '';
       else if (field instanceof HTMLInputElement) field.value = draft.value;
     }
-    // A payday or resident joining must not collapse the reference someone is reading.
-    if (this.menu === 'help' && guideTopics.length)
-      for (const topic of this.el('menu-content').querySelectorAll<HTMLDetailsElement>('.guide-topic'))
-        topic.open = openTopics.has(topic.id);
     this.refreshVoiceControls();
     // Live snapshots replace menu nodes. Keep keyboard users on the same surviving action.
     if (hadFocus && focused && !focused.isConnected) {
@@ -781,93 +976,70 @@ export class UI {
   }
 
   contextHtml(): string {
-    const t = this.contextTarget,
-      p = this.player,
-      s = this.state;
-    if (!t || !p || !s)
-      return '<div class="section-heading"><h2>Look at something first.</h2><p>Stand near a door, player, or shop entity and press C.</p></div>';
-    if (t.kind === 'player') return this.residentHtml(t.id);
-    let html = `<div class="section-heading"><span class="eyebrow">CONTEXT MENU</span><h2>${escape(t.title)}</h2><p>${escape(t.detail)}</p></div>`;
-    if (t.kind === 'door') {
-      const d = s.doors.find((v) => v.id === t.id)!;
-      const owns = d.owner === p.id || d.coowners.includes(p.id) || (d.group && GOVERNMENT.includes(p.job));
-      html += `<div class="context-actions"><button data-action="interact" data-target="${d.id}">${d.open ? 'Close' : 'Open'} door</button>${!d.owner && !d.group && !d.public ? `<button class="primary" data-action="door-buy" data-target="${d.id}" ${p.money < d.price ? 'disabled' : ''}>Buy property · ${money(d.price)}</button>` : ''}${owns && !d.public ? `<button data-action="door-lock" data-target="${d.id}">${d.locked ? 'Unlock' : 'Lock'} door</button>` : ''}</div>`;
-      if (d.owner === p.id)
-        html += `<div class="command-field"><input id="door-title" maxlength="40" value="${escape(d.name)}" aria-label="Property name"><button data-action="title" data-target="${d.id}">Rename</button></div><h3>Share keys</h3><div class="tool-buttons">${
-          [
-            ...s.players.filter((v) => v.id !== p.id),
-            ...d.coowners
-              .filter((id) => !s.players.some((v) => v.id === id))
-              .map((id) => ({ id, name: `Offline resident (${id.slice(0, 8)})` })),
-          ]
-            .map(
-              (v) =>
-                `<button data-action="coowner" data-target="${d.id}" data-value="${v.id}">${d.coowners.includes(v.id) ? 'Revoke keys: ' : 'Give keys: '}${escape(v.name)}</button>`,
-            )
-            .join('') || '<p class="muted">Other residents will appear here when they connect.</p>'
-        }</div><button class="subtle" data-action="door-sell" data-target="${d.id}">Sell property · ${money(Math.floor(d.price * 0.65))}</button>`;
-    } else if (t.kind === 'entity') {
-      const e = s.entities.find((v) => v.id === t.id);
-      if (!e) return html + '<p>This entity is no longer here.</p>';
-      if (e.kind === 'tipjar') {
-        if (e.owner === p.id)
-          return (
-            html +
-            '<p>This is your tip jar. Donations go directly to your wallet, even while you are offline. Use your Physics Gun to position it.</p>'
-          );
-        return (
-          html +
-          `<p>Tips go directly to the owner's wallet. Choose an amount you would like to give.</p><form class="resident-form" data-tipjar="${e.id}"><label class="field-label" for="tip-amount">TIP IN DOLLARS</label><div class="command-field"><input id="tip-amount" type="number" min="1" max="${Math.min(MAX_TRANSFER, p.money)}" step="1" required placeholder="25" aria-label="Tip amount"><button type="submit" ${p.deadUntil || p.arrestedUntil || !p.money ? 'disabled' : ''}>Leave tip</button></div></form>`
-        );
-      }
-      html += `<div class="context-actions"><button class="primary" data-action="interact" data-target="${e.id}">${e.kind === 'weapon' ? 'Pick up firearm' : e.kind === 'shipment' ? `Take weapon${e.owner === p.id ? '' : ` · ${money(e.price)}`}` : e.kind === 'microwave' ? `Buy meal · ${money(e.price)}` : e.kind === 'printer' ? 'Collect earnings / confiscate' : 'Use entity'}</button></div>`;
-      if (
-        ['weapon', 'food', 'money'].includes(e.kind) ||
-        (e.owner === p.id && PROPS.some((v) => v.id === e.kind))
-      )
-        html += `<button data-action="pocket-store" data-target="${e.id}" ${e.frozen || e.fading || e.heldBy || p.deadUntil || p.arrestedUntil || (p.pocket?.length ?? 0) >= POCKET_CAPACITY ? 'disabled' : ''}>Store in pocket · ${p.pocket?.length ?? 0}/${POCKET_CAPACITY}</button><p class="muted">Release and unfreeze props before storing. Fading props cannot be pocketed.</p>`;
-      if (e.owner === p.id && ['shipment', 'microwave'].includes(e.kind))
-        html += `<div class="command-field"><input id="entity-price" type="number" min="1" max="50000" value="${e.price}" aria-label="Shop selling price"><button data-action="price" data-target="${e.id}">Set price</button></div>`;
-    }
-    return html;
+    const target = this.contextTarget;
+    if (target?.kind === 'player') return this.residentHtml(target.id);
+    const door = this.state?.doors.find((item) => item.id === target?.id);
+    if (!door) return '<p>Look at a door or person to see available actions.</p>';
+    const canLock = door.owner === this.player?.id || door.coowners.includes(this.player?.id ?? '');
+    return (
+      '<div class="section-heading"><h2>' +
+      escape(door.name) +
+      '</h2></div><div class="context-actions">' +
+      '<button data-action="interact" data-target="' +
+      escape(door.id) +
+      '">' +
+      (door.open ? 'Close door' : 'Open door') +
+      '</button>' +
+      (canLock
+        ? '<button data-action="door-lock" data-target="' +
+          escape(door.id) +
+          '">' +
+          (door.locked ? 'Unlock door' : 'Lock door') +
+          '</button>'
+        : '') +
+      '</div>'
+    );
   }
+
   showWeaponInspection(report: Extract<GameEvent, { type: 'weapon-inspection' }>): void {
     this.weaponInspection = report;
     this.open('context', { kind: 'player', id: report.target, title: report.name, detail: '', hint: '' });
     this.renderMenu();
   }
   residentHtml(id: string): string {
-    const p = this.player!,
-      target = this.state?.players.find((v) => v.id === id);
-    if (!target)
-      return '<div class="section-heading"><span class="eyebrow">RESIDENT</span><h2>This resident has disconnected.</h2><p>Select another resident from the player list.</p></div><button data-menu="players">Back to players</button>';
-    const report = this.weaponInspection?.target === id ? this.weaponInspection : undefined;
-    const unavailable = !!(p.deadUntil || p.arrestedUntil);
-    const nearby = distance(eyes(p), eyes(target)) <= GIVE_RANGE;
-    const canGive = nearby && !target.deadUntil && p.money > 0;
-    const max = Math.min(MAX_TRANSFER, p.money);
-    const reasonForm = (action: 'wanted' | 'warrant', label: string) =>
-      `<form class="resident-form" data-resident-action="${action}" data-target="${id}"><label class="field-label" for="resident-${action}">${action === 'wanted' ? 'WANTED' : 'SEARCH WARRANT'} REASON</label><div class="command-field"><input id="resident-${action}" maxlength="90" required pattern=".*\\S.*" placeholder="Describe the roleplay reason" autocomplete="off"><button type="submit">${label}</button></div></form>`;
-    return `<div class="section-heading"><span class="eyebrow">RESIDENT</span><h2>${escape(target.name)}</h2><p><span style="color:${JOBS[target.job].color}">${target.jobTitle ? `${escape(target.jobTitle)} · ` : ''}${JOBS[target.job].name}</span> · ${target.deadUntil ? 'Respawning' : target.arrestedUntil ? 'In custody' : 'In the district'}</p></div>
-      <div class="resident-status" aria-live="polite">${target.wantedUntil ? `<p>Wanted · ${escape(target.wantedReason)}</p>` : ''}${target.warrantUntil ? '<p>Search warrant active</p>' : ''}<p>${target.license ? 'Gun license granted' : 'No gun license'}</p></div>
-      ${unavailable ? `<p class="muted">${p.deadUntil ? 'Wait until you respawn' : 'Wait until you leave custody'} to use resident actions.</p>` : ''}
-      <fieldset class="resident-actions" ${unavailable || target.id === p.id ? 'disabled' : ''}>
-        <section><h3>Give money</h3><p class="muted">${target.deadUntil ? 'This resident must respawn before receiving money.' : !nearby ? 'Move within 3.5 metres of this resident to give money.' : 'Stay close with a clear view of this resident.'} Your wallet: ${money(p.money)}.</p>
-          <form class="resident-form" data-resident-action="give" data-target="${id}"><label class="field-label" for="resident-amount">AMOUNT IN DOLLARS</label><div class="command-field"><input id="resident-amount" type="number" min="1" max="${max}" step="1" required placeholder="100" autocomplete="off" ${canGive ? '' : 'disabled'}><button class="primary" type="submit" ${canGive ? '' : 'disabled'}>Give money</button></div></form>
-        </section>
-        ${POLICE.includes(p.job) ? `<section><h3>Weapon inspection</h3><p class="muted">Stand within 3 metres with a clear view. The resident is notified.</p><button data-action="inspect-weapons" data-target="${id}" ${target.deadUntil || distance(eyes(p), eyes(target)) > 3 ? 'disabled' : ''}>Inspect firearms</button><p><button data-action="confiscate-weapons" data-target="${id}" ${target.license || !target.wantedUntil || GOVERNMENT.includes(target.job) || target.arrestedUntil ? 'disabled' : ''}>Confiscate · 5 seconds</button> <button data-action="return-evidence" data-target="${id}" ${!target.evidence?.length || target.arrestedUntil ? 'disabled' : ''}>Return evidence (${target.evidence?.length ?? 0})</button></p><p class="muted">Confiscation requires a wanted, unlicensed civilian. Stay close with a clear view. Returns use free pocket space.</p>${report ? `<div role="status"><h4>Inspection at ${escape(new Date(report.time).toLocaleTimeString())}</h4><p>${report.license ? 'Licensed' : 'No gun license'} at inspection. Results do not update automatically.</p>${report.firearms.length ? report.firearms.map((item) => `<p><b>${escape(WEAPONS[item.weapon].name)}</b> · ${item.location === 'pocket' ? 'Pocket' : 'Carried'}${item.issued ? ' · Job issued' : ''}<br>${item.loaded} loaded · ${item.reserve} reserve</p>`).join('') : '<p>No firearms found.</p>'}</div>` : ''}</section>` : ''}
-        ${GOVERNMENT.includes(p.job) ? `<section><h3>Government actions</h3>${!GOVERNMENT.includes(target.job) ? reasonForm('wanted', target.wantedUntil ? 'Update wanted status' : 'Mark wanted') : '<p class="muted">Government staff cannot be marked wanted.</p>'}${target.wantedUntil ? `<button data-action="unwanted" data-target="${id}">Clear wanted status</button>` : ''}${['chief', 'mayor'].includes(p.job) ? reasonForm('warrant', target.warrantUntil ? 'Renew warrant' : 'Issue warrant') + (target.warrantUntil ? `<button data-action="unwarrant" data-target="${id}">Revoke search warrant</button>` : '') : ''}${p.job === 'mayor' ? (GOVERNMENT.includes(target.job) ? '<p class="muted">Gun license supplied by government role.</p>' : `<button data-action="${target.license ? 'unlicense' : 'license'}" data-target="${id}">${target.license ? 'Revoke gun license' : 'Grant gun license'}</button>`) : ''}</section>` : ''}
-        ${target.job !== 'citizen' ? `<section><h3>Request demotion</h3><p class="muted">Residents vote on whether this player should lose their job. Give a specific roleplay reason.</p><div class="command-field"><input id="demotion-reason" maxlength="90" placeholder="Reason for demotion" aria-label="Reason for demotion"><button data-action="demotion" data-target="${id}" ${this.state?.vote ? 'disabled' : ''}>Start vote</button></div>${this.state?.vote ? '<p class="muted">A public vote is already running.</p>' : ''}</section>` : ''}
-      </fieldset>
-      <div class="context-actions">${target.id !== p.id ? `<button data-action="direct-message" data-target="${id}">Message ${escape(target.name)}</button>` : ''}<button data-menu="players">Back to players</button><button class="voice-mute" data-action="voice-mute" data-target="${id}">Mute</button><small data-voice-speaker="${id}"></small></div>`;
+    const target = this.state?.players.find((player) => player.id === id);
+    if (!target) return '<p>This person has left the district.</p>';
+    const targetId = escape(id);
+    return (
+      '<div class="section-heading"><h2>' +
+      escape(target.name) +
+      '</h2></div><div class="context-actions">' +
+      (id !== this.player?.id
+        ? '<button data-action="direct-message" data-target="' + targetId + '">Message</button>'
+        : '') +
+      '<button class="voice-mute" data-action="voice-mute" data-target="' +
+      targetId +
+      '">Mute</button>' +
+      '</div>'
+    );
   }
+
   clickAction(action: string, target: string, value?: string): void {
-    if (action === 'entry-login' || action === 'entry-register' || action === 'entry-guest') {
-      this.entryMode(action.slice(6) as 'login' | 'register' | 'guest');
+    if (action === 'drone-view') {
+      this.onDroneView();
       return;
     }
-    if (action === 'account-resume') {
-      this.onConnect('', this.input('server-password').value, true);
+    if (action === 'phone-open') {
+      this.onPhone();
+      return;
+    }
+    if (action === 'emote') {
+      this.onAction('emote', target);
+      this.close();
+      return;
+    }
+    if (action === 'entry-login' || action === 'entry-register' || action === 'entry-guest') {
+      this.entryMode(action.slice(6) as 'login' | 'register' | 'guest');
       return;
     }
     if (action === 'account-signout') {
@@ -923,6 +1095,7 @@ export class UI {
     }
     if (action === 'vote') this.onAction('vote', undefined, value === 'yes');
     else if (action === 'demotion') this.onAction('demote', target, this.input('demotion-reason').value);
+    else if (action === 'house-accept' || action === 'house-decline') this.onAction(action, target, value);
     else if (action === 'title') this.onAction('door-title', target, this.input('door-title').value);
     else if (action === 'coowner') this.onAction('door-coowner', target, value);
     else if (action === 'price') this.onAction('price', target, Number(this.input('entity-price').value));
@@ -941,49 +1114,167 @@ export class UI {
         this.close();
     }
   }
+  setStudioView(studio: StudioView): void {
+    const previous = this.studioView;
+    this.studioView = studio;
+    const pending = this.el('admin-hud').querySelector<HTMLElement>('[data-studio-review-count]');
+    if (pending) {
+      pending.hidden = studio.review.length === 0;
+      pending.textContent = String(studio.review.length);
+      pending.setAttribute('aria-label', studio.review.length + ' room drafts awaiting review');
+    }
+    this.updateInsights();
+    if (this.menu === 'room' &&
+      previous?.rooms.find((room) => room.house === this.roomId)?.revision !==
+      studio.rooms.find((room) => room.house === this.roomId)?.revision)
+      this.renderRoom();
+  }
+
+  private updateInsights(): void {
+    const panel = this.root.querySelector<HTMLElement>('#district-insights');
+    if (panel && this.state) updateDistrictInsights(panel, this.state, this.player, this.studioView, escape);
+  }
+
+  private renderRoom(): void {
+    const room = this.state?.doors.find((door) => door.id === this.roomId);
+    if (!room) return;
+    this.text('modal-title', 'Room mainframe');
+    const occupant = room.owner ? (room.ownerName ?? 'District resident') : undefined;
+    this.el('menu-content').innerHTML =
+      '<section class="house-sheet"><p class="house-badge' +
+      (occupant ? ' occupied' : '') +
+      '">' +
+      (occupant ? 'Occupied' : 'Available') +
+      '</p><h2>' +
+      escape(room.name) +
+      '</h2><p class="house-description">' +
+      (occupant
+        ? 'Occupied by ' + escape(occupant)
+        : 'This home is available. Use the entrance ring to occupy it.') +
+      '</p>' +
+      (room.owner && room.owner === this.player?.id
+        ? '<div class="house-actions"><button class="primary" data-menu="studio">Configure room</button></div>'
+        : '') +
+      (() => {
+        const approved = this.studioView?.rooms.find((item) => room.id === item.house);
+        return approved ? this.studio.room(approved) : '';
+      })() +
+      '</section>';
+  }
+
+  private renderRequests(requests: HouseRequestView[]): string {
+    if (!requests.length) return '<p>No pending access requests.</p>';
+    return requests
+      .map(
+        (request) =>
+          '<div class="house-request"><strong>' +
+          escape(request.residentName) +
+          '</strong><span>' +
+          escape(request.houseName) +
+          '</span><div class="house-actions">' +
+          '<button class="primary" data-action="house-accept" data-target="' +
+          escape(request.house) +
+          '" data-value="' +
+          escape(request.resident) +
+          '">Allow entry</button>' +
+          '<button data-action="house-decline" data-target="' +
+          escape(request.house) +
+          '" data-value="' +
+          escape(request.resident) +
+          '">Decline</button></div></div>',
+      )
+      .join('');
+  }
+
+  private renderHouse(): void {
+    const door = this.state?.doors.find((candidate) => candidate.id === this.houseId);
+    if (!door) return;
+    this.houseOccupant = (door.ownerName ?? door.owner ?? '') + ':' + door.coowners.join(',');
+    this.text('modal-title', 'Residence');
+    const owner = door.owner === this.player?.id ? 'You' : (door.ownerName ?? 'A district resident');
+    const status = door.owner ? 'Occupied' : 'Available to occupy';
+    const description = door.owner ? 'Occupied by ' + owner : 'Would you like to occupy this house?';
+    const visitorCanEnter = this.player && canEnterHouse(this.player, door);
+    const buttons = !door.owner
+      ? '<button class="primary" data-action="claim-house" data-target="' +
+        escape(door.id) +
+        '">Occupy house</button>'
+      : door.owner === this.player?.id
+        ? '<button class="primary" data-menu="studio">Configure room</button>'
+        : !visitorCanEnter
+        ? '<button class="primary" data-action="house-request" data-target="' +
+          escape(door.id) +
+          '">Request entry</button>'
+        : '';
+    const pending =
+      door.owner === this.player?.id ? this.houseRequests.filter((request) => request.house === door.id) : [];
+    this.el('menu-content').innerHTML =
+      '<section class="house-sheet"><p class="house-badge' +
+      (door.owner ? ' occupied' : '') +
+      '">' +
+      status +
+      '</p><h2>' +
+      escape(door.name) +
+      '</h2><p class="house-description">' +
+      escape(description) +
+      '</p>' +
+      (buttons ? '<div class="house-actions">' + buttons + '</div>' : '') +
+      (pending.length ? '<h3>Access requests</h3>' + this.renderRequests(pending) : '') +
+      '</section>';
+  }
+
+  private mapImage(): HTMLCanvasElement | undefined {
+    this.atlas ??= this.onMapImage?.();
+    return this.atlas;
+  }
+
+  private renderDistrictMap(): void {
+    this.text('modal-title', 'District map');
+    this.text('menu-footer', 'M to close · Scroll to zoom');
+    this.atlasView = new DistrictAtlas(this.el('menu-content'), this.mapImage());
+    if (this.player) this.atlasView.update(this.player);
+  }
+
   drawMap(): void {
-    const p = this.player,
-      s = this.state;
-    if (!p || !s) return;
-    const canvas = this.el('minimap') as HTMLCanvasElement,
-      ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, 300, 240);
-    ctx.fillStyle = '#192423';
-    ctx.fillRect(0, 0, 300, 240);
+    const p = this.player;
+    if (!p) return;
+    this.atlasView?.update(p);
+    const atlas = this.mapImage();
+    if (!atlas) return;
+    const key = [Math.round(p.x * 4), Math.round(p.z * 4), Math.round(p.yaw * 80)].join(':');
+    if (key === this.lastMinimap) return;
+    this.lastMinimap = key;
+    const canvas = this.el('minimap') as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const size = canvas.width;
+    const half = size / 2;
+    const pixelsPerMetre = size / 66;
+    const scaledSize = 2 * MAP_RADIUS * pixelsPerMetre;
+    const scaledHeight = scaledSize / MAP_ASPECT;
+    const projected = mapPosition(p.x, p.z);
+    ctx.fillStyle = '#191a1c';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(
+      atlas,
+      half - projected.x * scaledSize,
+      half - projected.y * scaledHeight,
+      scaledSize,
+      scaledHeight,
+    );
     ctx.save();
-    ctx.translate(150, 120);
-    const scale = 2.1;
-    for (const b of BUILDINGS) {
-      const side = Math.abs(Math.sin(b.rotation)) > 0.5,
-        w = side ? b.d : b.w,
-        d = side ? b.w : b.d;
-      ctx.fillStyle = '#45514a';
-      ctx.fillRect((b.x - p.x - w / 2) * scale, (b.z - p.z - d / 2) * scale, w * scale, d * scale);
-      ctx.strokeStyle = '#667062';
-      ctx.lineWidth = 1;
-      ctx.strokeRect((b.x - p.x - w / 2) * scale, (b.z - p.z - d / 2) * scale, w * scale, d * scale);
-    }
-    ctx.fillStyle = '#728676';
-    ctx.fillRect((-2.8 - p.x) * scale, (6.2 - p.z) * scale, 5.6 * scale, 5.6 * scale);
-    for (const d of s.doors) {
-      ctx.fillStyle = d.owner === p.id ? '#e3b777' : '#79846b';
-      ctx.fillRect((d.x - p.x) * scale - 2, (d.z - p.z) * scale - 2, 4, 4);
-    }
-    for (const other of s.players)
-      if (other.id !== p.id && Math.hypot(other.x - p.x, other.z - p.z) < 28) {
-        ctx.fillStyle = JOBS[other.job].color;
-        ctx.beginPath();
-        ctx.arc((other.x - p.x) * scale, (other.z - p.z) * scale, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    ctx.rotate(-p.yaw);
-    ctx.fillStyle = '#ead7a6';
+    ctx.translate(half, half);
+    ctx.rotate(mapHeading(p.yaw));
+    ctx.fillStyle = '#eb735b';
+    ctx.strokeStyle = '#ffe7df';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(0, -7);
-    ctx.lineTo(5, 5);
-    ctx.lineTo(0, 2);
-    ctx.lineTo(-5, 5);
+    ctx.moveTo(0, -13);
+    ctx.lineTo(8, 10);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(-8, 10);
     ctx.closePath();
+    ctx.stroke();
     ctx.fill();
     ctx.restore();
   }

@@ -1,0 +1,52 @@
+.studio-workspace { display: grid; gap: 13px; color: #eae9df; }
+.studio-workspace h2 { margin: 8px 0 0; font-size: clamp(30px, 5vw, 54px); letter-spacing: -.055em; }
+.studio-workspace h3, .studio-workspace h4 { margin: 0 0 10px; }
+.studio-workspace > [role='status']:empty { display: none; }
+.studio-box { padding: 18px; border: 1px solid #77908455; background: #182825; border-radius: 13px; display: grid; gap: 10px; }
+.studio-box p { margin: 0; overflow-wrap: anywhere; }
+.studio-box article { border-top: 1px solid #75948755; padding: 16px 0; }
+.studio-box details { border: 1px solid #849d882f; border-radius: 8px; padding: 9px; }
+.studio-box summary { font-weight: 650; color: #f5d19a; cursor: pointer; }
+.studio-box kbd, .studio-box code { overflow-wrap: anywhere; }
+.studio-form, .studio-form-grid { display: grid; gap: 10px; }
+.studio-form-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin-top: 12px; }
+.studio-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.studio-box label { display: grid; gap: 4px; color: #b8cfc1; }
+.studio-box input, .studio-box textarea, .studio-box select { width: 100%; min-width: 0; color: #f5f1e5; background: #10201b; padding: 8px; border-radius: 6px; border: 1px solid #728b80; font: inherit; }
+.studio-box textarea { min-height: 90px; resize: vertical; }
+.studio-link { display: block; color: #f1cc93; overflow-wrap: anywhere; }
+.studio-box button { justify-self: start; }
+.studio-list { padding: 0; margin: 0; list-style: none; }
+.studio-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #77908440; }
+.studio-pill { color: #f0cb92; text-transform: capitalize; }
+.studio-preview { width: min(100%, 320px); height: auto; background: #0f1f1c; border-radius: 9px; }
+[data-studio-page='studio'] { max-width: 660px; margin: 0 auto; }
+.studio-heading p { margin: 0.25rem 0; color: #abc0b6; }
+.studio-build textarea { min-height: 5.4rem; }
+.studio-build :is(input, select, textarea):focus,
+.studio-disclosure :is(input, select, textarea):focus { outline: 2px solid #f1c38d; outline-offset: 2px; }
+.studio-help { color: #b9ccc2; font-size: 0.88rem; }
+[data-mcp-field] .studio-help { margin-top: 0.4rem; }
+.studio-disclosure { display: block; }
+.studio-disclosure[open] > :not(summary) { margin-top: 0.8rem; }
+.studio-disclosure hr { border: 0; border-top: 1px solid #77908455; }
+.studio-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.6rem; align-items: end; }
+.studio-copy button { white-space: nowrap; }
+.studio-review-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.studio-review-status p { margin: 0; overflow-wrap: anywhere; }
+[data-studio-page='studio'] > [data-studio-status] { margin: 0; color: #dfccaf; }
+@media (max-width: 480px) {
+  .studio-copy { grid-template-columns: 1fr; }
+}
+.district-top-actions { display: flex; align-items: start; justify-content: flex-end; gap: 8px; }
+.district-top-actions > button { pointer-events: auto; min-height: 34px; background: #172b24df; color: #f5deaf; border: 1px solid #e0be7f77; border-radius: 7px; padding: 5px 12px; font-weight: 650; }
+#admin-hud:empty { display: none; }
+#admin-hud button { pointer-events: auto; min-height: 34px; padding: 5px 10px; color: #f3e9ff; background: #283553ed; border: 1px solid #9baded9e; border-radius: 7px; font-weight: 650; }
+#admin-hud kbd { margin-left: 0.25rem; font-size: 0.72em; }
+.economy-hero { display: flex; justify-content: space-between; gap: 13px; align-items: center; padding: 22px; border: 1px solid #82917a58; border-radius: 16px; background: radial-gradient(ellipse at 84% 8%, #496151, transparent 79%), #233934; }
+.economy-hero h2, .economy-hero p { margin: 0; }
+.economy-hero strong { display: block; color: #f1ca87; font-size: clamp(21px, 4vw, 33px); }
+.town-media { max-width: 840px; }
+.town-media [data-media-form] label { flex: 1; }
+.town-media iframe { display: block; width: 100%; border: 0; aspect-ratio: 16 / 9; background: #080e0c; border-radius: 9px; }
+.town-media .studio-link { margin-block: 8px; }

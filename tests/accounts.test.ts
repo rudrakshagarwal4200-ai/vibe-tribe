@@ -55,6 +55,24 @@ async function localAccount(accounts: Accounts, body: object, active = () => tru
   );
 }
 
+test('only the account body read is subject to the stream timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const request = new Request('https://fixture.invalid/api/account', {
+    method: 'POST',
+    body: '{}',
+  });
+  const response = await handleHttp(request, async (req, res) => {
+    req.setTimeout(5000, () => req.destroy());
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    assert.equal(Buffer.concat(chunks).toString(), '{}');
+    t.mock.timers.tick(5001);
+    res.end('{"ok":true}');
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+});
+
 test('a guest can attach belongings to an account, sign in from a fresh client after replacement, and sign out without losing ownership', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'openrp-accounts-'));
   let app = await startServer({ dataDir: dir });
@@ -94,15 +112,16 @@ test('a guest can attach belongings to an account, sign in from a fresh client a
   const original = guest.first;
   const registration = await account(app.port, {
     action: 'register',
-    username: 'Saved_Account',
+    username: 'Saved Café Account-For Browser_01',
     password,
     token: original.token,
   });
   assert.equal(registration.status, 200);
-  assert.equal(registration.data.username, 'saved_account');
+  const username = 'saved café account-for browser_01';
+  assert.equal(registration.data.username, username);
   assert.equal(registration.headers.get('cache-control'), 'no-store');
   const saved = await app.world();
-  assert.equal(saved.profiles.find((p) => p.id === original.id)!.account!.username, 'saved_account');
+  assert.equal(saved.profiles.find((p) => p.id === original.id)!.account!.username, username);
   assert.equal(saved.profiles.find((p) => p.id === original.id)!.character!.ammo.pistol, 7);
   assert.equal(saved.entities.find((e) => e.id === prop.id)!.owner, original.id);
   assert.ok(!JSON.stringify(saved).includes(password));
@@ -113,7 +132,7 @@ test('a guest can attach belongings to an account, sign in from a fresh client a
   );
   await app.close();
   app = await startServer({ dataDir: dir });
-  const login = await account(app.port, { action: 'login', username: 'SAVED_ACCOUNT', password });
+  const login = await account(app.port, { action: 'login', username: 'SAVED CAFE\u0301  ACCOUNT-FOR BROWSER_01', password });
   assert.equal(login.status, 200);
   assert.notEqual(login.data.token, registration.data.token);
   const returning = await connect(app.port, '', login.data.token, true);
@@ -121,7 +140,7 @@ test('a guest can attach belongings to an account, sign in from a fresh client a
   assert.equal(returning.first.type, 'welcome');
   if (returning.first.type !== 'welcome') throw new Error('Account admission failed');
   assert.equal(returning.first.id, original.id);
-  assert.equal(returning.first.username, 'saved_account');
+  assert.equal(returning.first.username, username);
   const restoredWorld = await app.world();
   const restoredGame = new Game({ world: restoredWorld });
   const restored = restoredGame.join('', login.data.token).player;
@@ -134,7 +153,7 @@ test('a guest can attach belongings to an account, sign in from a fresh client a
   assert.equal(restoredWorld.doors.find((d) => d.id === property.id)!.owner, original.id);
   assert.equal((await app.world()).entities.find((e) => e.id === prop.id)!.frozen, true);
   assert.ok(!JSON.stringify(restoredGame.snapshot()).includes('passwordHash'));
-  assert.ok(!JSON.stringify(restoredGame.snapshot()).includes('saved_account'));
+  assert.ok(!JSON.stringify(restoredGame.snapshot()).includes(username));
   const logout = await account(app.port, { action: 'logout', token: login.data.token });
   assert.equal(logout.status, 200);
   assert.equal((await app.status()).players > 0, false);
@@ -148,7 +167,7 @@ test('a guest can attach belongings to an account, sign in from a fresh client a
     1,
     'expired account sessions do not create a blank guest',
   );
-  const finalLogin = await account(app.port, { action: 'login', username: 'saved_account', password });
+  const finalLogin = await account(app.port, { action: 'login', username, password });
   assert.equal(finalLogin.status, 200);
   assert.equal(
     profileForToken(new Game({ world: await app.world() }), finalLogin.data.token)!.id,
@@ -185,7 +204,7 @@ test('accounts enforce credentials, uniqueness, origins, payload limits and one 
     assert.equal((await app.status()).players, 1);
     assert.equal((await account(app.port, { action: 'logout', token: registered.data.token })).status, 401);
     assert.equal(
-      (await account(app.port, { action: 'register', username: 'bad name', password })).status,
+      (await account(app.port, { action: 'register', username: 'bad/name', password })).status,
       400,
     );
     assert.equal(

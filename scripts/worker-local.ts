@@ -28,6 +28,7 @@ export async function startLocalWorker(
       persist: true,
       persistTo: dir,
       vars: {
+        VIBE_TRIBE: '0',
         ALLOWED_ORIGINS: '',
         ADMIN_TOKEN: '',
         ANALYTICS_READ_TOKEN: '',

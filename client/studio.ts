@@ -123,16 +123,16 @@ actor('cook', -13, 13, -1);
 const shots = [
   {
     start: 0,
-    title: ['MISS DARKRP?'],
-    sub: 'Meet OpenRP. A city made by its players.',
+    title: ['VIBE TRIBE.'],
+    sub: 'A district made by its residents.',
     eye: [11, 5.2, 28],
     end: [7, 4.1, 22],
     look: [-3, 3, -13],
   },
   {
     start: 4,
-    title: ['BECOME', 'THE MAYOR.'],
-    sub: '11 jobs. One shared city.',
+    title: ['CITY HALL.'],
+    sub: 'Meet the mayor and pick up a quest.',
     eye: [4.2, 2.2, -18],
     end: [2.4, 1.9, -19.5],
     look: [0, 1.35, -25],
@@ -147,32 +147,32 @@ const shots = [
   },
   {
     start: 12,
-    title: ['BUILD', 'YOUR BASE.'],
-    sub: 'Physics gun. Props. Your imagination.',
+    title: ['BUILD', 'YOUR ROOM.'],
+    sub: 'Bring your ideas to Room Studio.',
     eye: [8, 2.9, 33],
     end: [8.8, 2.5, 30.5],
     look: [13, 1.7, 25],
   },
   {
     start: 16,
-    title: ['PRINT MONEY.'],
-    sub: 'The police might have questions.',
+    title: ['WORKSHOP.'],
+    sub: 'Design parts and build vehicles.',
     eye: [26.6, 2.2, 37.7],
     end: [25.8, 1.9, 36.3],
     look: [25, 1.25, 34],
   },
   {
     start: 20,
-    title: ['START', 'SOME TROUBLE.'],
-    sub: 'Wanted. Warrants. Raids.',
+    title: ['UNION SQUARE.'],
+    sub: 'Meet the people building here.',
     eye: [-2, 2.5, 7],
     end: [-2, 2.5, -5],
     look: [-6, 1.1, 0],
   },
   {
     start: 24,
-    title: ['WHAT ROLE', 'ARE YOU TAKING?'],
-    sub: 'Bring a friend. Give this city a story.',
+    title: ['EXPLORE', 'THE DISTRICT.'],
+    sub: 'Visit the islands with a friend.',
     eye: [10, 9, 31],
     end: [5, 7, 25],
     look: [-2, 2, -14],
@@ -243,17 +243,17 @@ function draw(time: number, poster = false) {
     side.addColorStop(1, 'rgba(9,18,19,0)');
     ctx.fillStyle = side;
     ctx.fillRect(0, 0, w, h);
-    text('OPEN', 54, 200, 150, '#f0eddf', true);
-    text('RP.', 338, 200, 150, '#dcb879', true);
-    text('YOUR CITY. YOUR RULES.', 60, 271, 43, '#f0eddf', true);
-    text('Jobs. Property. Physics. Possibilities.', 60, 322, 25);
+    text('VIBE', 54, 200, 150, '#f0eddf', true);
+    text('TRIBE', 333, 200, 150, '#dcb879', true);
+    text('A DISTRICT MADE BY ITS RESIDENTS', 60, 271, 38, '#f0eddf', true);
+    text('Explore the islands. Build a place of your own.', 60, 322, 25);
     ctx.fillStyle = '#dcb879';
-    ctx.fillRect(60, 411, 360, 68);
-    text('PLAY FREE · OPENRP.DEV', 80, 457, 26, '#14201e');
+    ctx.fillRect(60, 411, 285, 68);
+    text('ENTER THE DISTRICT', 80, 457, 26, '#14201e');
     text('MULTIPLAYER · DESKTOP BROWSER · PUBLIC ALPHA', 60, 568, 18, '#b6c4b7');
     return;
   }
-  text('OPENRP.', 54, 65, 34, '#f0eddf', true);
+  text('VIBE TRIBE', 54, 65, 34, '#f0eddf', true);
   ctx.fillStyle = '#dcb879';
   ctx.beginPath();
   ctx.arc(w - 213, 52, 5, 0, Math.PI * 2);
@@ -264,14 +264,14 @@ function draw(time: number, poster = false) {
   if (index === 6) {
     ctx.fillStyle = '#dcb879';
     ctx.fillRect(52, h - 249, w - 104, 107);
-    text('PLAY FREE  →  OPENRP.DEV', 79, h - 178, 54, '#14201e', true);
+    text('ENTER VIBE TRIBE', 79, h - 178, 54, '#14201e', true);
     text(shot.sub, 54, h - 285, 30);
     text('DESKTOP BROWSER · NO DOWNLOAD · OPEN SOURCE', 54, h - 99, 22, '#d6dcca');
   } else {
     ctx.fillStyle = '#dcb879';
     ctx.fillRect(54, h - 190, 50, 4);
     text(shot.sub, 54, h - 132, 31);
-    text('PLAY FREE AT OPENRP.DEV', 54, h - 88, 21, '#dcb879');
+    text('VIBE TRIBE · PUBLIC ALPHA', 54, h - 88, 21, '#dcb879');
   }
   text('IN-ENGINE ALPHA SCENES', 54, h - 38, 15, '#93a59b');
   ctx.fillStyle = '#46554f';
@@ -349,8 +349,17 @@ function score(ac: AudioContext): MediaStreamAudioDestinationNode {
   return out;
 }
 async function save(name: string, blob: Blob) {
-  const res = await fetch(`/__capture/${name}`, { method: 'POST', body: blob });
-  if (!res.ok) throw new Error('Export failed');
+  if (import.meta.env.DEV && location.port === '3174') {
+    const res = await fetch(`/__capture/${name}`, { method: 'POST', body: blob });
+    if (!res.ok) throw new Error('Export failed');
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 function frame() {
   if (running) {
@@ -403,7 +412,7 @@ document.getElementById('record')!.onclick = async () => {
     recorder.onstop = async () => {
       try {
         status.textContent = 'Saving film…';
-        await save('openrp-launch.webm', new Blob(chunks, { type: 'video/webm' }));
+        await save('vibe-tribe-launch.webm', new Blob(chunks, { type: 'video/webm' }));
         status.textContent = 'Trailer saved · 30 seconds';
       } catch (e) {
         status.textContent = String(e);
@@ -432,14 +441,20 @@ document.getElementById('poster')!.onclick = async () => {
   camera.aspect = 1200 / 630;
   camera.updateProjectionMatrix();
   draw(1, true);
-  const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'));
-  await save('social-card.png', blob);
-  canvas.width = W;
-  canvas.height = H;
-  renderer.setSize(W, H);
-  camera.aspect = 1;
-  camera.updateProjectionMatrix();
-  status.textContent = 'Share image saved · 1200 × 630';
+  try {
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('Could not render the share image.');
+    await save('social-card.png', blob);
+    status.textContent = 'Share image saved · 1200 × 630';
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : 'Could not save the share image.';
+  } finally {
+    canvas.width = W;
+    canvas.height = H;
+    renderer.setSize(W, H);
+    camera.aspect = 1;
+    camera.updateProjectionMatrix();
+  }
 };
 await document.fonts.ready;
 status.textContent = 'Ready · preview any shot or record the film';

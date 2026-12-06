@@ -1,4 +1,4 @@
-# OpenRP operations
+# Vibe Tribe operations
 
 Analytics and text chat logs for the official server are available from this checkout:
 

@@ -10,12 +10,23 @@ import { Observability } from './observability.ts';
 import { SqlFiles } from './sql-files.ts';
 import { handleHttp } from './http.ts';
 import { secretMatches } from './security.ts';
+import { studioHttp } from './studio-http.ts';
+import { generateStudioPart, generateStudioProposal } from './studio-integrations.ts';
+import { StudioError } from './vibe-studio.ts';
 import { PROTOCOL, VERSION, TICK_RATE, SNAPSHOT_RATE } from '../shared/catalog.ts';
 import { makeDelta } from '../shared/replication.ts';
 import type { ClientMessage, Snapshot } from '../shared/types.ts';
+import { STUDIO_ART_SHEET, type StudioClientMessage } from '../shared/vibe-studio.ts';
 
 // Bindings are generated; secret presence is optional at runtime and always checked.
-type WorldEnv = Env & { ADMIN_TOKEN?: string; ANALYTICS_READ_TOKEN?: string; SERVER_PASSWORD?: string };
+type WorldEnv = Env & {
+  ADMIN_TOKEN?: string;
+  DISTRICT_ADMIN_PROFILE?: string;
+  ANALYTICS_READ_TOKEN?: string;
+  SERVER_PASSWORD?: string;
+  VIBE_TRIBE?: string;
+  STUDIO_MCP_ENDPOINTS?: string;
+};
 const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 const numeric = (value: string | undefined, fallback: number, min: number, max: number) =>
@@ -49,6 +60,8 @@ interface Session {
   needsFull: boolean;
   outbound: number;
   outboundAt: number;
+  studioAttempt?: number;
+  studioRequest?: AbortController;
   timeout: ReturnType<typeof setTimeout>;
 }
 
@@ -62,6 +75,8 @@ export class World extends DurableObject<WorldEnv> {
   private restoring = false;
   private accountRequests = 0;
   private moderationRequests = 0;
+  private studioRequests = 0;
+  private studioGeneration = 0;
   private sessions = new Map<WebSocket, Session>();
   private joinRate = new JoinRate();
   private voiceRate = new JoinRate();
@@ -91,6 +106,10 @@ export class World extends DurableObject<WorldEnv> {
         startingMoney: numeric(this.env.STARTING_MONEY, 1500, 0, 1e7),
         salarySeconds: numeric(this.env.SALARY_SECONDS, 60, 5, 3600),
         jailSeconds: numeric(this.env.JAIL_SECONDS, 60, 5, 600),
+        vibeTribe: this.env.VIBE_TRIBE === '1',
+        requireSellerPass: this.env.VIBE_TRIBE === '1',
+        adminProfileId: this.env.DISTRICT_ADMIN_PROFILE,
+        studioMcpEndpoints: this.env.STUDIO_MCP_ENDPOINTS,
         world,
       });
       const bans = names.includes('bans') ? JSON.parse(await this.files.read('bans')) : [];
@@ -115,6 +134,7 @@ export class World extends DurableObject<WorldEnv> {
         (id) => this.disconnect(id, 'Account session changed', false),
         (id) => this.moderation.banned(id),
       );
+      this.game.onHouseClaim = () => this.checkpoint();
       this.game.onChat = (message) => this.observations.chat(message);
       this.game.onActivity = (activity) => this.observations.activity(activity);
       this.game.onEvent = (event, recipient) => {
@@ -138,6 +158,7 @@ export class World extends DurableObject<WorldEnv> {
     const session = this.sessions.get(ws);
     if (!session) return;
     this.sessions.delete(ws);
+    session.studioRequest?.abort();
     clearTimeout(session.timeout);
     if (session.id) {
       this.observations.left(session.id, reason);
@@ -348,6 +369,7 @@ export class World extends DurableObject<WorldEnv> {
             throw new Error('This identity is banned from the server.');
           }
           session.id = joined.player.id;
+          const phoneNumber = this.game.options.vibeTribe ? this.game.phone.connect(session.id) : undefined;
           clearTimeout(session.timeout);
           this.observations.joined(joined.player, joined.returning);
           this.checkpoint();
@@ -359,9 +381,16 @@ export class World extends DurableObject<WorldEnv> {
             name: joined.player.name,
             serverName: cleanText(this.env.SERVER_NAME, 80),
             protocol: PROTOCOL,
+            phoneNumber,
             voiceTicket: this.voice.register(session.id),
             username: profileForToken(this.game, joined.token)?.account?.username,
+            ...(joined.player.admin ? { admin: true } : {}),
           });
+          this.game.sendHouseRequests(session.id);
+          if (this.game.options.vibeTribe) {
+            this.game.studio.send(session.id);
+            this.game.economy.send(session.id);
+          }
           this.send(ws, {
             type: 'notice',
             text: `Text chat is logged for ${this.observations.retentionDays} days for moderation. Details: community rules / privacy.`,
@@ -378,10 +407,58 @@ export class World extends DurableObject<WorldEnv> {
         this.send(ws, { type: 'pong', time: msg.time });
         return;
       }
+      if (msg.type === 'studio' && (msg.action === 'generate' || msg.action === 'generate-part')) {
+        if (this.game.options.vibeTribe) this.ctx.waitUntil(this.generateStudio(ws, session, msg));
+        return;
+      }
       this.game.handle(session.id, msg);
     });
     ws.addEventListener('close', () => this.closeGame(ws, 1000, 'Connection closed'));
     ws.addEventListener('error', () => this.closeGame(ws, 1011, 'Connection failed'));
+  }
+
+  private async generateStudio(ws: WebSocket, session: Session, msg: Extract<StudioClientMessage, { action: 'generate' | 'generate-part' }>) {
+    const resident = session.id!;
+    const now = Date.now();
+    const stillJoined = () => this.sessions.get(ws) === session && session.id === resident;
+    const studio = this.game.studio;
+    if (session.studioRequest || this.studioGeneration >= 4 || (session.studioAttempt ?? 0) > now - 15_000) {
+      studio.result(resident, msg.action, false, 'Wait before requesting another generation.');
+      return;
+    }
+    let ticket;
+    let partTicket: ReturnType<typeof studio.partGenerationTicket> | undefined;
+    try {
+      ticket = studio.generationTicket(resident, msg.house);
+      if (msg.action === 'generate-part') partTicket = studio.partGenerationTicket(resident, msg.house, msg.part, msg.category);
+    } catch (error) {
+      studio.result(resident, msg.action, false, error instanceof StudioError ? error.message : 'Select your studio first.');
+      return;
+    }
+    const controller = new AbortController();
+    session.studioAttempt = now;
+    session.studioRequest = controller;
+    this.studioGeneration++;
+    try {
+      const args = [msg.integration, msg.prompt, this.env.STUDIO_MCP_ENDPOINTS ?? '', fetch, controller.signal] as const;
+      if (partTicket) {
+        const { part, category } = partTicket;
+        const design = await generateStudioPart(part, ...args, category);
+        if (!stillJoined()) return;
+        const partDesign = studio.savePartDesign(resident, ticket.house, part, design, category);
+        studio.result(resident, msg.action, true, 'Component design saved to your workshop.', { partDesign });
+      } else {
+        const proposal = await generateStudioProposal(...args, ticket.house);
+        if (!stillJoined()) return;
+        studio.saveDraft(resident, ticket.house, proposal, { expectedVersion: ticket.version, forReview: true });
+        studio.result(resident, msg.action, true, 'Private draft sent for administrator review.');
+      }
+    } catch (error) {
+      if (stillJoined()) studio.result(resident, msg.action, false, error instanceof StudioError ? error.message : 'Studio generation failed.');
+    } finally {
+      session.studioRequest = undefined;
+      this.studioGeneration--;
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -403,6 +480,7 @@ export class World extends DurableObject<WorldEnv> {
       (path === '/ws' ||
         path === '/voice' ||
         path === '/api/account' ||
+        path.startsWith('/api/studio') || path === STUDIO_ART_SHEET ||
         (path.startsWith('/api/admin') && request.method !== 'GET'))
     )
       return json({ error: 'World restore in progress' }, 503);
@@ -432,6 +510,23 @@ export class World extends DurableObject<WorldEnv> {
         this.accountRequests--;
       }
     }
+    if ((path === '/api/studio' || path.startsWith('/api/studio/') || path === STUDIO_ART_SHEET) && this.game.options.vibeTribe) {
+      if (this.studioRequests >= 8) return json({ error: 'The studio is busy. Try again shortly.' }, 429);
+      this.studioRequests++;
+      try {
+        return await studioHttp(this.game, request, allowedOrigin(request, this.env.ALLOWED_ORIGINS), (id) => !this.moderation.banned(id), async () => {
+          const asset = await this.env.ASSETS.fetch(new Request(url.origin + STUDIO_ART_SHEET));
+          if (!asset.ok) return json({ error: 'The art brief is unavailable.' }, 503);
+          return new Response(asset.body, { headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="vibe-tribe-room-template.pdf"',
+            'Cache-Control': 'private, no-store',
+          } });
+        });
+      } finally {
+        this.studioRequests--;
+      }
+    }
     if (path === '/api/admin' || path.startsWith('/api/admin/')) {
       const read = path !== '/api/admin' && !['/api/admin/world'].includes(path);
       if (!this.env.ADMIN_TOKEN && !(read && this.env.ANALYTICS_READ_TOKEN))
@@ -451,7 +546,7 @@ export class World extends DurableObject<WorldEnv> {
       if (path === '/api/admin/world') {
         if (request.method === 'GET') return json(this.game.exportWorld());
         if (request.method !== 'POST') return json({ error: 'Use GET or POST' }, 405);
-        if (this.game.players.size || this.sessions.size || this.accountRequests || this.moderationRequests)
+        if (this.game.players.size || this.sessions.size || this.accountRequests || this.moderationRequests || this.studioRequests || this.studioGeneration)
           return json(
             {
               error: 'Restore requires no connected gameplay sockets or pending account/moderation requests.',
@@ -490,6 +585,7 @@ export class World extends DurableObject<WorldEnv> {
           const world = parseWorld(new TextDecoder().decode(bytes));
           // Validate and construct before touching the durable checkpoint.
           const replacement = new Game({ ...this.game.options, world });
+          replacement.onHouseClaim = () => this.checkpoint();
           this.files.checkpoint('world', JSON.stringify(world));
           const onChat = this.game.onChat,
             onEvent = this.game.onEvent,
@@ -590,7 +686,7 @@ export default {
         request = new Request(request, { body: readable });
       }
       const response =
-        ['/', '/index.html', '/ws', '/voice', '/health'].includes(path) || path.startsWith('/api/')
+        ['/', '/index.html', '/ws', '/voice', '/health', STUDIO_ART_SHEET].includes(path) || path.startsWith('/api/')
           ? await env.WORLD.get(env.WORLD.idFromName('official')).fetch(request)
           : await maybeMarkdown(request, await env.ASSETS.fetch(request));
       if (response.status === 101) return response;

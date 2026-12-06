@@ -1,7 +1,28 @@
 import * as THREE from 'three';
+import { PatrolDrones, addParkedCar, addTownWasteBin } from './district-props.ts';
+import { addHouseExterior, addHouseMaterials, grassTexture } from './exteriors.ts';
+import { HouseBeacons } from './house-beacons.ts';
+import { addPublicInterior, addPublicSpaces } from './public-spaces.ts';
+import { addSkyDistrict, DECK_SEGMENTS, turfTile } from './sky-district.ts';
+import { addIslandVenues } from './island-venues.ts';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BLOCKS, BUILDINGS, FLOOR_HEIGHT, MAP_BOUND, ROOMS, toWorld, type Building } from '../shared/map.ts';
+import {
+  VIBE_BLOCKS,
+  BUILDINGS,
+  DISTRICT_TREES,
+  FLOOR_HEIGHT,
+  FOUNTAIN,
+  HOUSES,
+  LOOP_ROAD_WIDTH,
+  VIBE_MAINFRAMES,
+  VIBE_ROOMS,
+  buildingDisplayName,
+  houseFor,
+  toWorld,
+  type Building,
+} from '../shared/map.ts';
+import { MAINLAND, TOWN_WASTE } from '../shared/sky-district.ts';
 import type { Door, Vec3 } from '../shared/types.ts';
 
 let seed = 731;
@@ -23,6 +44,32 @@ export const palette = {
   glass: '#33474b',
   trim: '#c4c1ad',
 };
+const daylightStops = [
+  {
+    sky: new THREE.Color('#719bd0'), horizon: new THREE.Color('#f6bc8d'), cloud: new THREE.Color('#ded3d9'),
+    hemisphere: new THREE.Color('#e8efff'), ground: new THREE.Color('#af946c'), light: new THREE.Color('#ffbd83'),
+    ambient: 1.72, sun: 2.05, glow: 0.22,
+  },
+  {
+    sky: new THREE.Color('#4d91d6'), horizon: new THREE.Color('#c2e6ed'), cloud: new THREE.Color('#f3f7ed'),
+    hemisphere: new THREE.Color('#e4f3ff'), ground: new THREE.Color('#aaa37e'), light: new THREE.Color('#fff2cf'),
+    ambient: 2.28, sun: 2.65, glow: 0.14,
+  },
+  {
+    sky: new THREE.Color('#665682'), horizon: new THREE.Color('#ef9a76'), cloud: new THREE.Color('#c99aab'),
+    hemisphere: new THREE.Color('#c4c8ed'), ground: new THREE.Color('#a97763'), light: new THREE.Color('#ffad82'),
+    ambient: 1.66, sun: 1.88, glow: 0.27,
+  },
+  {
+    sky: new THREE.Color('#101b37'), horizon: new THREE.Color('#394a68'), cloud: new THREE.Color('#28374f'),
+    hemisphere: new THREE.Color('#a0b8e2'), ground: new THREE.Color('#686674'), light: new THREE.Color('#a9c6ff'),
+    ambient: 0.98, sun: 0.57, glow: 0.08,
+  },
+] as const;
+
+type LocalBox = (x: number, y: number, z: number, w: number, h: number, d: number, material: string) => void;
+type LocalSign = (text: string, x: number, y: number, z: number, w: number, h: number, bg: string, font?: string) => void;
+
 export function labelTexture(
   text: string,
   background: string,
@@ -351,8 +398,17 @@ export class City {
   fountainRipples!: THREE.InstancedMesh;
   private rippleTransform = new THREE.Object3D();
   sun: THREE.DirectionalLight;
+  private readonly sunOffset = new THREE.Vector3();
+  private readonly hemisphere: THREE.HemisphereLight;
+  private readonly drones: PatrolDrones;
+  private lampStrength = 0.14;
   private skyMaterial!: THREE.ShaderMaterial;
+  private skyDome!: THREE.Mesh;
+  private readonly lowClouds: THREE.SpriteMaterial;
   private highDetail = true;
+  private readonly beacons: HouseBeacons;
+  private readonly districtLights: THREE.PointLight[] = [];
+  private readonly lampPositions: THREE.Vector3[] = [];
   private interiorLights: THREE.SpotLight[] = [];
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     this.scene = scene;
@@ -364,7 +420,8 @@ export class City {
     pmrem.dispose();
     scene.background = new THREE.Color('#acb8b5');
     scene.fog = new THREE.FogExp2('#acb8b5', 0.006);
-    scene.add(new THREE.HemisphereLight('#d2e0e3', '#6b6450', 2.25));
+    this.hemisphere = new THREE.HemisphereLight('#e0ecff', '#a79570', 2.55);
+    scene.add(this.hemisphere);
     this.sun = new THREE.DirectionalLight('#ffe1b0', 3.15);
     this.sun.position.set(-32, 52, 28);
     this.sun.castShadow = true;
@@ -414,9 +471,12 @@ export class City {
         }),
       );
     this.materials.set('soil', new THREE.MeshStandardMaterial({ map: soilTexture(), roughness: 1 }));
+    this.materials.set('grass-field', new THREE.MeshStandardMaterial({
+      map: grassTexture(), roughness: 1, vertexColors: true,
+    }));
     this.materials.set(
       'ground-cover',
-      new THREE.MeshStandardMaterial({ color: '#777950', roughness: 1, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: '#819b4f', roughness: 1, side: THREE.DoubleSide }),
     );
     const bark = barkTexture();
     this.materials.set(
@@ -425,8 +485,8 @@ export class City {
     );
     const leaves = foliageTexture();
     for (const [key, color] of [
-      ['foliage-light', '#c1ce9e'],
-      ['foliage-dark', '#899e6e'],
+      ['foliage-light', '#bad699'],
+      ['foliage-dark', '#80ac73'],
     ])
       this.materials.set(
         key,
@@ -440,8 +500,10 @@ export class City {
       );
     this.materials.get('glass')!.roughness = 0.22;
     this.materials.get('glass')!.metalness = 0.55;
+    addHouseMaterials(this);
     this.ground();
-    for (const b of BLOCKS) {
+    this.lowClouds = addSkyDistrict(this);
+    for (const b of VIBE_BLOCKS) {
       if (['fountain', 'planter', 'collision'].includes(b.material)) continue;
       if (b.material === 'bars') {
         for (let x = b.x - b.w / 2; x <= b.x + b.w / 2; x += 0.18)
@@ -450,7 +512,7 @@ export class City {
       } else this.box(b.x, b.y, b.z, b.w, b.h, b.d, b.material);
     }
     for (const building of BUILDINGS) this.building(building);
-    for (const room of ROOMS) {
+    for (const room of VIBE_ROOMS) {
       const b = room.box;
       this.box(
         b.x,
@@ -463,8 +525,15 @@ export class City {
       );
     }
     this.street();
+    this.beacons = new HouseBeacons(scene);
+    this.districtPlanting();
+    this.roomMainframes();
     this.fountain();
-    this.skyline();
+    this.clockTowerAndSky();
+    addPublicSpaces(this);
+    addIslandVenues(this);
+    this.drones = new PatrolDrones(scene);
+    this.setDaylight(0.25);
     this.flush();
   }
   material(key: string): THREE.MeshStandardMaterial {
@@ -575,8 +644,8 @@ export class City {
     this.add(geometry, this.material(material), new THREE.Vector3(x, -0.004, z));
   }
   ground(): void {
-    const size = MAP_BOUND * 2 + 2;
-    const road = new THREE.PlaneGeometry(size, size, 48, 48);
+    const size = MAINLAND.radius * 2;
+    const road = new THREE.CircleGeometry(MAINLAND.radius, DECK_SEGMENTS);
     road.rotateX(-Math.PI / 2);
     const positions = road.attributes.position;
     const uv = road.attributes.uv;
@@ -594,13 +663,16 @@ export class City {
     const asphalt = this.materials.get('asphalt')!;
     asphalt.vertexColors = true;
     this.add(road, asphalt, new THREE.Vector3(0, -0.005, 0));
+    this.meadows();
     this.box(0, -0.005, 8, 28, 0.025, 25, 'pavement');
     for (const x of [-67, 67]) {
-      for (const side of [-1, 1]) this.box(x + side * 10, -0.005, 0, 2.2, 0.04, 214, 'pavement');
+      for (const side of [-1, 1])
+        this.box(x + side * (LOOP_ROAD_WIDTH / 2 + 2.2), -0.005, 0, 4.4, 0.04, 214, 'pavement');
       for (let z = -104; z <= 104; z += 7) this.roadMark(x, z, 0.14, 3.2, 'road-line');
     }
     for (const z of [-66, 66]) {
-      for (const side of [-1, 1]) this.box(0, -0.005, z + side * 10, 214, 0.04, 2.2, 'pavement');
+      for (const side of [-1, 1])
+        this.box(0, -0.005, z + side * (LOOP_ROAD_WIDTH / 2 + 2.2), 214, 0.04, 4.4, 'pavement');
       for (let x = -104; x <= 104; x += 7) this.roadMark(x, z, 3.2, 0.14, 'road-line');
     }
     for (const b of BUILDINGS) {
@@ -634,6 +706,37 @@ export class City {
     // Tram rails lead toward the old station at the south end of the district.
     for (const x of [-2.1, 2.1]) this.box(x, 0.022, 50, 0.09, 0.04, 37, 'metal');
   }
+  private meadows(): void {
+    const limit = MAINLAND.radius;
+    const extents = [
+      [-limit, -77.4, -limit, limit],
+      [77.4, limit, -limit, limit],
+      [-77.4, 77.4, -limit, -76.4],
+      [-77.4, 77.4, 76.4, limit],
+    ];
+    for (const [left, right] of [[-56.6, -13.8], [13.8, 56.6]]) {
+      extents.push([left, right, -55.6, -35.0], [left, right, -23.0, 55.6]);
+    }
+    const edge = Array.from({ length: DECK_SEGMENTS }, (_, i) => {
+      const angle = i * Math.PI * 2 / DECK_SEGMENTS;
+      return new THREE.Vector2(limit * Math.cos(angle), limit * Math.sin(angle));
+    });
+    for (const [left, right, near, far] of extents) {
+      let outline = edge;
+      for (const [axis, limit, direction] of [['x', left, 1], ['x', right, -1], ['y', near, 1], ['y', far, -1]] as const) {
+        outline = outline.flatMap((point, i) => {
+          const prior = outline[(i + outline.length - 1) % outline.length];
+          const start = direction * (prior[axis] - limit);
+          const end = direction * (point[axis] - limit);
+          const crossing = (start * end < 0) ? [prior.clone().lerp(point, start / (start - end))] : [];
+          return end >= 0 ? [...crossing, point] : crossing;
+        });
+      }
+      const shape = new THREE.Shape(outline.map((point) => new THREE.Vector2(point.x, -point.y)));
+      const ground = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+      this.add(turfTile(ground), this.material('grass-field'), new THREE.Vector3(0, 0.004, 0));
+    }
+  }
   building(b: Building): void {
     const floorHeight = b.layout === 'apartments' ? FLOOR_HEIGHT : 3.2;
     const local = (x: number, y: number, z: number, w: number, h: number, d: number, m: string) => {
@@ -653,126 +756,15 @@ export class City {
       const p = toWorld(b, x, y, z);
       this.sign(text, p.x, p.y, p.z, w, h, bg, b.rotation, font);
     };
-    for (let floor = 1; floor < b.floors; floor++) {
-      const y = floor * floorHeight + 1.7;
-      for (let x = -b.w / 2 + 2.2; x < b.w / 2 - 1; x += 3.3) {
-        for (const back of [false, true]) {
-          const z = (back ? -1 : 1) * (b.d / 2 + 0.015);
-          local(x, y, z, 1.6, 2.05, 0.11, 'trim');
-          local(
-            x,
-            y + 0.025,
-            z + (back ? -0.07 : 0.07),
-            1.38,
-            1.82,
-            0.08,
-            rand() > 0.8 ? 'window-warm' : 'glass',
-          );
-          local(x, y, z + (back ? -0.13 : 0.13), 0.075, 1.9, 0.04, 'trim');
-          local(x, y + 0.16, z + (back ? -0.13 : 0.13), 1.45, 0.07, 0.04, 'trim');
-          local(x, y - 1.05, z, 1.9, 0.12, 0.42, 'concrete');
-          local(x, y + 1.15, z, 1.82, 0.16, 0.28, 'concrete');
-          if (rand() > 0.6) local(x + 0.33, y - 0.32, z + (back ? -0.11 : 0.11), 0.53, 1.06, 0.02, '#6d736c');
-        }
-      }
-      for (const side of [-1, 1])
-        for (let z = -b.d / 2 + 2.2; z < b.d / 2 - 1.8; z += 3.5) {
-          local(side * (b.w / 2 + 0.03), y, z, 0.13, 2.02, 1.55, 'trim');
-          local(side * (b.w / 2 + 0.11), y, z, 0.08, 1.8, 1.35, 'glass');
-          local(side * (b.w / 2 + 0.16), y, z, 0.04, 1.9, 0.06, 'trim');
-          local(side * (b.w / 2 + 0.15), y + 0.14, z, 0.05, 0.065, 1.42, 'trim');
-          local(side * (b.w / 2 + 0.1), y - 1.1, z, 0.42, 0.15, 1.85, 'concrete');
-        }
-      local(0, floor * floorHeight + 0.33, b.d / 2 + 0.04, b.w + 0.25, 0.13, 0.2, 'concrete');
+    const house = houseFor(b.id);
+    if (house) {
+      addHouseExterior(this, b, HOUSES.indexOf(house) + 1, house.name, floorHeight);
+      const p = toWorld(b, 0, 2.51, b.d / 2 + 0.39);
+      this.lampPositions.push(new THREE.Vector3(p.x, p.y, p.z));
+      return;
+    } else {
+      this.landmarkExterior(b, floorHeight, local, signage);
     }
-    local(0, 0.24, b.d / 2 + 0.04, b.w, 0.48, 0.13, 'concrete');
-    // Shop windows and surrounds retain the collision of real glazing.
-    for (const side of [-1, 1]) {
-      local(side * 4.4, 1.63, b.d / 2 + 0.025, 4.5, 2.15, 0.14, b.accent);
-      local(side * 4.4, 1.67, b.d / 2 + 0.11, 4.12, 1.87, 0.05, 'glass');
-      local(side * 4.4, 1.67, b.d / 2 + 0.15, 0.09, 1.95, 0.05, b.accent);
-      local(side * 4.4, 2.25, b.d / 2 + 0.15, 4.2, 0.06, 0.05, b.accent);
-      if (b.use === 'arms')
-        for (let k = -2; k <= 2; k++)
-          local(side * 4.4 + k * 0.7, 1.67, b.d / 2 + 0.2, 0.04, 1.9, 0.04, 'metal');
-      if (b.use === 'cafe') {
-        const anchor = toWorld(b, side * 4.4, 0, 0);
-        for (let stripe = 0; stripe < 16; stripe++) {
-          const left = -2.45 + (stripe * 4.9) / 16,
-            right = left + 4.9 / 16;
-          const back = b.d / 2 + 0.12,
-            front = b.d / 2 + 1.35;
-          const cloth = new THREE.BufferGeometry();
-          cloth.setAttribute(
-            'position',
-            new THREE.Float32BufferAttribute(
-              [
-                left,
-                3.02,
-                back,
-                right,
-                3.02,
-                back,
-                right,
-                2.75,
-                front,
-                left,
-                2.75,
-                front,
-                left,
-                2.75,
-                front,
-                right,
-                2.75,
-                front,
-                right,
-                2.48,
-                front,
-                left,
-                2.48,
-                front,
-              ],
-              3,
-            ),
-          );
-          cloth.setAttribute(
-            'uv',
-            new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1], 2),
-          );
-          cloth.setIndex([0, 3, 2, 0, 2, 1, 4, 6, 5, 4, 7, 6]);
-          cloth.computeVertexNormals();
-          const color = stripe % 2 ? '#c8c4aa' : b.accent;
-          const key = `awning-${color}`;
-          if (!this.materials.has(key))
-            this.materials.set(
-              key,
-              new THREE.MeshStandardMaterial({
-                color,
-                roughness: 1,
-                side: THREE.DoubleSide,
-              }),
-            );
-          this.add(
-            cloth,
-            this.material(key),
-            new THREE.Vector3(anchor.x, anchor.y, anchor.z),
-            new THREE.Euler(0, b.rotation, 0),
-          );
-        }
-        for (const edge of [-2.4, 2.4])
-          local(side * 4.4 + edge, 2.73, b.d / 2 + 0.72, 0.035, 0.035, 1.25, 'metal');
-      }
-    }
-    local(0, 3.08, b.d / 2 + 0.1, b.w - 0.9, 0.62, 0.25, b.accent);
-    signage(b.sign, 0, 3.12, b.d / 2 + 0.24, Math.min(12, b.w - 1.2), 0.52, b.accent, 'bold 62px Georgia');
-    local(-0.91, 1.36, b.d / 2 + 0.06, 0.16, 2.72, 0.24, 'concrete');
-    local(0.91, 1.36, b.d / 2 + 0.06, 0.16, 2.72, 0.24, 'concrete');
-    const top = b.floors * floorHeight + 0.6;
-    local(0, top, b.d / 2, b.w + 0.25, 0.55, 0.3, b.material);
-    local(0, top, -b.d / 2, b.w + 0.25, 0.55, 0.3, b.material);
-    local(2, top + 0.45, -2, 3.1, 0.95, 2.1, 'metal');
-    for (let k = 0; k < 7; k++) local(0.7 + k * 0.41, top + 0.97, -2, 0.055, 0.09, 1.8, '#252e2e');
-    local(-b.w / 2 + 0.3, top / 2, b.d / 2 + 0.25, 0.1, top, 0.1, 'metal');
     // Interior detailing, deliberately clear enough to furnish with spawned props.
     if (b.layout !== 'apartments') local(0, 3.25, 0, b.w - 0.5, 0.1, b.d - 0.5, '#bcb9a6');
     else {
@@ -964,12 +956,156 @@ export class City {
       for (const x of [-7, 7]) {
         local(x, 1.25, -4, 1.6, 2.5, 1.2, 'wood');
       }
+    addPublicInterior(this, b);
+  }
+  private landmarkExterior(b: Building, floorHeight: number, local: LocalBox, signage: LocalSign): void {
+    for (let floor = 1; floor < b.floors; floor++) {
+      const y = floor * floorHeight + 1.7;
+      for (let x = -b.w / 2 + 2.2; x < b.w / 2 - 1; x += 3.3) {
+        for (const back of [false, true]) {
+          const z = (back ? -1 : 1) * (b.d / 2 + 0.015);
+          local(x, y, z, 1.6, 2.05, 0.11, 'trim');
+          local(
+            x,
+            y + 0.025,
+            z + (back ? -0.07 : 0.07),
+            1.38,
+            1.82,
+            0.08,
+            rand() > 0.8 ? 'window-warm' : 'glass',
+          );
+          local(x, y, z + (back ? -0.13 : 0.13), 0.075, 1.9, 0.04, 'trim');
+          local(x, y + 0.16, z + (back ? -0.13 : 0.13), 1.45, 0.07, 0.04, 'trim');
+          local(x, y - 1.05, z, 1.9, 0.12, 0.42, 'concrete');
+          local(x, y + 1.15, z, 1.82, 0.16, 0.28, 'concrete');
+          if (rand() > 0.6) local(x + 0.33, y - 0.32, z + (back ? -0.11 : 0.11), 0.53, 1.06, 0.02, '#6d736c');
+        }
+      }
+      for (const side of [-1, 1])
+        for (let z = -b.d / 2 + 2.2; z < b.d / 2 - 1.8; z += 3.5) {
+          local(side * (b.w / 2 + 0.03), y, z, 0.13, 2.02, 1.55, 'trim');
+          local(side * (b.w / 2 + 0.11), y, z, 0.08, 1.8, 1.35, 'glass');
+          local(side * (b.w / 2 + 0.16), y, z, 0.04, 1.9, 0.06, 'trim');
+          local(side * (b.w / 2 + 0.15), y + 0.14, z, 0.05, 0.065, 1.42, 'trim');
+          local(side * (b.w / 2 + 0.1), y - 1.1, z, 0.42, 0.15, 1.85, 'concrete');
+        }
+      local(0, floor * floorHeight + 0.33, b.d / 2 + 0.04, b.w + 0.25, 0.13, 0.2, 'concrete');
+    }
+    local(0, 0.24, b.d / 2 + 0.04, b.w, 0.48, 0.13, 'concrete');
+    // Shop windows and surrounds retain the collision of real glazing.
+    for (const side of [-1, 1]) {
+      local(side * 4.4, 1.63, b.d / 2 + 0.025, 4.5, 2.15, 0.14, b.accent);
+      local(side * 4.4, 1.67, b.d / 2 + 0.11, 4.12, 1.87, 0.05, 'glass');
+      local(side * 4.4, 1.67, b.d / 2 + 0.15, 0.09, 1.95, 0.05, b.accent);
+      local(side * 4.4, 2.25, b.d / 2 + 0.15, 4.2, 0.06, 0.05, b.accent);
+      if (b.use === 'arms')
+        for (let k = -2; k <= 2; k++)
+          local(side * 4.4 + k * 0.7, 1.67, b.d / 2 + 0.2, 0.04, 1.9, 0.04, 'metal');
+      if (b.use === 'cafe') {
+        const anchor = toWorld(b, side * 4.4, 0, 0);
+        for (let stripe = 0; stripe < 16; stripe++) {
+          const left = -2.45 + (stripe * 4.9) / 16,
+            right = left + 4.9 / 16;
+          const back = b.d / 2 + 0.12,
+            front = b.d / 2 + 1.35;
+          const cloth = new THREE.BufferGeometry();
+          cloth.setAttribute(
+            'position',
+            new THREE.Float32BufferAttribute(
+              [
+                left,
+                3.02,
+                back,
+                right,
+                3.02,
+                back,
+                right,
+                2.75,
+                front,
+                left,
+                2.75,
+                front,
+                left,
+                2.75,
+                front,
+                right,
+                2.75,
+                front,
+                right,
+                2.48,
+                front,
+                left,
+                2.48,
+                front,
+              ],
+              3,
+            ),
+          );
+          cloth.setAttribute(
+            'uv',
+            new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1], 2),
+          );
+          cloth.setIndex([0, 3, 2, 0, 2, 1, 4, 6, 5, 4, 7, 6]);
+          cloth.computeVertexNormals();
+          const color = stripe % 2 ? '#c8c4aa' : b.accent;
+          const key = `awning-${color}`;
+          if (!this.materials.has(key))
+            this.materials.set(
+              key,
+              new THREE.MeshStandardMaterial({
+                color,
+                roughness: 1,
+                side: THREE.DoubleSide,
+              }),
+            );
+          this.add(
+            cloth,
+            this.material(key),
+            new THREE.Vector3(anchor.x, anchor.y, anchor.z),
+            new THREE.Euler(0, b.rotation, 0),
+          );
+        }
+        for (const edge of [-2.4, 2.4])
+          local(side * 4.4 + edge, 2.73, b.d / 2 + 0.72, 0.035, 0.035, 1.25, 'metal');
+      }
+    }
+    local(0, 3.08, b.d / 2 + 0.1, b.w - 0.9, 0.62, 0.25, b.accent);
+    signage(
+      buildingDisplayName(b).toUpperCase(),
+      0,
+      3.12,
+      b.d / 2 + 0.24,
+      Math.min(10, b.w - 1.2),
+      0.52,
+      b.accent,
+      '600 66px sans-serif',
+    );
+    signage(
+      'MAJOR LANDMARK',
+      0,
+      3.56,
+      b.d / 2 + 0.23,
+      4.7,
+      0.29,
+      '#273733',
+      '600 50px sans-serif',
+    );
+    local(-0.91, 1.36, b.d / 2 + 0.06, 0.16, 2.72, 0.24, 'concrete');
+    local(0.91, 1.36, b.d / 2 + 0.06, 0.16, 2.72, 0.24, 'concrete');
+    const top = b.floors * floorHeight + 0.6;
+    local(0, top, b.d / 2, b.w + 0.25, 0.55, 0.3, b.material);
+    local(0, top, -b.d / 2, b.w + 0.25, 0.55, 0.3, b.material);
+    local(2, top + 0.45, -2, 3.1, 0.95, 2.1, 'metal');
+    for (let k = 0; k < 7; k++) local(0.7 + k * 0.41, top + 0.97, -2, 0.055, 0.09, 1.8, '#252e2e');
+    local(-b.w / 2 + 0.3, top / 2, b.d / 2 + 0.25, 0.1, top, 0.1, 'metal');
   }
   street(): void {
     for (const x of [-77, 77])
       for (const z of [-49, 7, 55]) {
         this.cylinder(x, 2.6, z, 0.07, 0.12, 5.2, 'metal');
-        this.box(x, 5.2, z, 0.7, 0.18, 0.45, '#e2d4a4');
+        this.box(x, 5.27, z, 0.74, 0.17, 0.47, 'metal');
+        this.box(x, 5.15, z, 0.62, 0.08, 0.39, 'street-lantern');
+        this.lampPositions.push(new THREE.Vector3(x, 4.98, z));
       }
     for (const [text, x, z] of [
       ['WEST ALDER', -67, 61],
@@ -984,7 +1120,9 @@ export class City {
         this.cylinder(x, 0.26, z, 0.2, 0.24, 0.52, 'metal');
         this.box(x + (x < 0 ? 0.45 : -0.45), 5.26, z, 1.1, 0.065, 0.06, 'metal');
         this.box(x + (x < 0 ? 0.9 : -0.9), 5.19, z, 0.43, 0.13, 0.26, 'metal');
-        this.box(x + (x < 0 ? 0.9 : -0.9), 5.1, z, 0.33, 0.03, 0.19, '#e2d4a4');
+        const headX = x + (x < 0 ? 0.9 : -0.9);
+        this.box(headX, 5.1, z, 0.33, 0.03, 0.19, 'street-lantern');
+        this.lampPositions.push(new THREE.Vector3(headX, 4.98, z));
       }
     for (const x of [-10, 10]) {
       this.box(x, 0.3, 9, 2.3, 0.6, 7, 'concrete');
@@ -1067,7 +1205,7 @@ export class City {
     // Street signage and overhead tram wiring give the square a lived-in scale.
     this.box(11.7, 1.9, -5.7, 0.08, 3.8, 0.08, 'metal');
     this.sign('UNION SQUARE', 11.7, 3.55, -5.62, 2.5, 0.4, '#344d48', 0, 'bold 80px sans-serif');
-    this.sign('← CIVIL PROTECTION', 11.7, 3.04, -5.62, 2.5, 0.32, '#344d48', 0, 'bold 65px sans-serif');
+    this.sign('← CITY HALL', 11.7, 3.04, -5.62, 2.5, 0.32, '#344d48', 0, 'bold 65px sans-serif');
     for (const z of [-24, 27, 51]) {
       const points: THREE.Vector3[] = [];
       for (let i = 0; i <= 20; i++) {
@@ -1092,10 +1230,11 @@ export class City {
         ),
       );
     // Original parked cars; no vehicle controls are implied.
-    this.car(-10, -20, '#596b66', 0);
-    this.car(11.5, 38, '#8e8470', Math.PI);
-    this.car(8.5, -29, '#46545c', Math.PI / 2);
-    this.sign('UNION DISTRICT', 0, 4.6, 69, 12, 1.15, '#485a57', Math.PI, 'bold 72px Georgia');
+    addParkedCar(this, -10, -20, '#407e76', 0);
+    addParkedCar(this, 11.5, 38, '#ad734f', Math.PI);
+    addParkedCar(this, 8.5, -29, '#58749e', Math.PI / 2);
+    addTownWasteBin(this, TOWN_WASTE.x, TOWN_WASTE.z);
+    this.sign('VIBE TRIBE', 0, 4.6, 69, 12, 1.15, '#485a57', Math.PI, 'bold 72px Georgia');
     for (const x of [-6.4, 6.4]) this.box(x, 2.4, 69.2, 0.4, 4.8, 0.4, 'metal');
   }
   tree(x: number, z: number): void {
@@ -1150,51 +1289,118 @@ export class City {
       }
     }
   }
-  car(x: number, z: number, color: string, rot: number): void {
-    const part = (dx: number, y: number, dz: number, w: number, h: number, d: number, m: string) =>
+  private roomMainframes(): void {
+    this.materials.set(
+      'mainframe-screen',
+      new THREE.MeshStandardMaterial({
+        color: '#17534e',
+        emissive: '#42b9a4',
+        emissiveIntensity: 0.62,
+        roughness: 0.3,
+      }),
+    );
+    for (const { screen, rotation } of VIBE_MAINFRAMES) {
+      const side = Math.abs(Math.sin(rotation)) > 0.5;
       this.box(
-        x + dx * Math.cos(rot) + dz * Math.sin(rot),
-        y,
-        z - dx * Math.sin(rot) + dz * Math.cos(rot),
-        w,
-        h,
-        d,
-        m,
-        rot,
+        screen.x,
+        screen.y,
+        screen.z,
+        side ? screen.d : screen.w,
+        screen.h,
+        side ? screen.w : screen.d,
+        '#233b40',
+        rotation,
       );
-    part(0, 0.55, 0, 1.7, 0.55, 4.2, color);
-    part(0, 0.98, -0.25, 1.53, 0.6, 2.2, color);
-    part(0, 1.14, -0.28, 1.48, 0.33, 2.22, 'glass');
-    part(0, 1.35, -0.25, 1.5, 0.12, 2.25, color);
-    part(0, 1.12, -0.25, 1.57, 0.55, 0.11, color);
-    part(0, 0.36, 2.08, 1.7, 0.13, 0.13, 'metal');
-    part(0, 0.36, -2.08, 1.7, 0.13, 0.13, 'metal');
-    for (const side of [-1, 1]) {
-      part(side * 0.58, 0.67, 2.13, 0.45, 0.17, 0.02, '#d5cfa3');
-      part(side * 0.61, 0.64, -2.13, 0.36, 0.17, 0.02, '#82564d');
-      for (const dz of [-1.35, 1.3]) part(side * 0.82, 0.32, dz, 0.23, 0.58, 0.58, '#242b2b');
+      const frontX = Math.sin(rotation);
+      const frontZ = Math.cos(rotation);
+      this.box(
+        screen.x + frontX * 0.131,
+        screen.y,
+        screen.z + frontZ * 0.131,
+        0.87,
+        0.41,
+        0.03,
+        'mainframe-screen',
+        rotation,
+      );
+      this.sign(
+        'ROOM PROFILE',
+        screen.x + frontX * 0.151,
+        screen.y,
+        screen.z + frontZ * 0.151,
+        0.78,
+        0.19,
+        '#17534e',
+        rotation,
+        '600 120px sans-serif',
+      );
     }
   }
+
+  private districtPlanting(): void {
+    const lampGeometry = new THREE.SphereGeometry(0.2, 10, 7);
+    for (const [x, z] of DISTRICT_TREES) {
+      this.tree(x, z);
+      this.cylinder(x, 0.038, z, 1.13, 1.17, 0.075, '#454d3d', 16);
+      const lampPosition = new THREE.Vector3(x + 1.5, 2.9, z);
+      this.cylinder(lampPosition.x, 1.44, z, 0.06, 0.098, 2.88, 'metal', 8);
+      this.add(lampGeometry.clone(), this.material('street-lantern'), lampPosition);
+      this.lampPositions.push(lampPosition);
+    }
+    lampGeometry.dispose();
+    this.lampPositions.push(new THREE.Vector3(FOUNTAIN.x, 0.9, FOUNTAIN.z));
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.PointLight('#ffe4b3', 0, 7.7, 2);
+      this.districtLights.push(light);
+      this.scene.add(light);
+    }
+  }
+
+  pathLantern(x: number, z: number): void {
+    this.cylinder(x, 1.49, z, 0.062, 0.115, 2.98, 'metal', 8);
+    this.box(x, 3.02, z, 0.29, 0.38, 0.29, 'street-lantern');
+    this.cylinder(x, 3.27, z, 0.045, 0.23, 0.19, 'metal', 6);
+    this.box(x, 2.79, z, 0.34, 0.095, 0.34, 'metal');
+    this.lampPositions.push(new THREE.Vector3(x, 2.89, z));
+  }
+
   fountain(): void {
-    this.box(0, 0.16, 9, 5.6, 0.32, 5.6, 'concrete');
-    for (const side of [-1, 1]) {
-      this.box(side * 2.57, 0.52, 9, 0.44, 0.55, 5.6, 'stone');
-      this.box(0, 0.52, 9 + side * 2.57, 5.6, 0.55, 0.44, 'stone');
+    const { x, z, radius, floor, water } = FOUNTAIN;
+    this.cylinder(x, floor / 2, z, radius + 0.14, radius + 0.17, floor, '#414c54', 64);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(radius + 0.04, 0.085, 6, 72),
+      this.material('#bcc9c3'),
+    );
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set(x, 0.11, z);
+    this.scene.add(rim);
+    const glow = new THREE.MeshBasicMaterial({ color: '#81ffef', toneMapped: false });
+    for (const [r, height, tilt] of [
+      [radius - 0.08, water + 0.02, 0],
+      [1.23, 1.34, 0.25],
+      [0.77, 2.35, -0.27],
+    ]) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(r, 0.026, 6, 64), glow);
+      band.rotation.set(-Math.PI / 2, tilt, 0);
+      band.position.set(x, height, z);
+      this.scene.add(band);
     }
     this.water = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.65, 4.65, 24, 24),
+      new THREE.CircleGeometry(radius - 0.03, 64),
       new THREE.MeshStandardMaterial({
-        color: '#708e84',
+        color: '#4f9aa0',
+        emissive: '#154752',
+        emissiveIntensity: 0.55,
         transparent: true,
-        opacity: 0.83,
+        opacity: 0.76,
         roughness: 0.19,
         metalness: 0.45,
       }),
     );
     this.water.rotation.x = -Math.PI / 2;
-    this.water.position.set(0, 0.49, 9);
+    this.water.position.set(x, water, z);
     this.scene.add(this.water);
-    this.cylinder(0, 0.8, 9, 0.55, 0.75, 1.1, 'stone', 24);
+    this.cylinder(x, 0.66, z, 0.47, 0.55, 1.06, '#67828a', 24);
     this.cylinder(0, 1.35, 9, 1.24, 0.25, 0.24, 'stone', 32);
     this.cylinder(0, 1.85, 9, 0.16, 0.25, 1, 'stone', 16);
     this.cylinder(0, 2.35, 9, 0.72, 0.15, 0.17, 'stone', 24);
@@ -1211,7 +1417,7 @@ export class City {
       const angle = (i / 8) * Math.PI * 2;
       const point = (r: number, y: number) =>
         new THREE.Vector3(Math.cos(angle) * r, y, 9 + Math.sin(angle) * r);
-      const curve = new THREE.QuadraticBezierCurve3(point(1.08, 1.47), point(1.62, 1.9), point(2.05, 0.5));
+      const curve = new THREE.QuadraticBezierCurve3(point(1.08, 1.47), point(1.62, 1.9), point(2.05, water));
       arcs.push(new THREE.TubeGeometry(curve, 20, 0.022, 5, false));
     }
     const arcGeometry = mergeGeometries(arcs)!;
@@ -1254,78 +1460,10 @@ export class City {
       }),
       16,
     );
-    this.fountainRipples.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.515, 9), 3);
+    this.fountainRipples.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, water + 0.018, z), 3);
     this.scene.add(this.fountainRipples);
   }
-  skyline(): void {
-    for (const side of [-1, 1]) {
-      this.box(0, 5.04, side * MAP_BOUND, MAP_BOUND * 2 + 1.2, 0.18, 1.2, 'concrete');
-      this.box(side * MAP_BOUND, 5.04, 0, 1.2, 0.18, MAP_BOUND * 2 - 1.2, 'concrete');
-    }
-    const backgroundGround = new THREE.PlaneGeometry(520, 520);
-    backgroundGround.rotateX(-Math.PI / 2);
-    this.add(backgroundGround, this.material('#747c6e'), new THREE.Vector3(0, -0.04, 0));
-    for (let i = 0; i < 33; i++) {
-      const a = (i / 33) * Math.PI * 2,
-        r = MAP_BOUND * 1.5 + rand() * 28,
-        x = Math.sin(a) * r,
-        z = Math.cos(a) * r;
-      const h = 13 + rand() * 28,
-        w = 9 + rand() * 13,
-        d = 12 + rand() * 10;
-      this.box(x, h / 2, z, w, h, d, i % 2 ? 'plaster' : 'industrial');
-      this.box(x, h + 0.4, z, w + 0.5, 0.6, d + 0.5, 'concrete');
-      // Vary roof silhouettes without altering the skyline placement seed.
-      if (i % 3 !== 0) {
-        const cap = 2.1 + (i % 4) * 0.7;
-        this.box(x, h + 0.7 + cap / 2, z, w * 0.56, cap, d * 0.52, i % 2 ? 'plaster' : 'industrial');
-        this.box(x, h + 0.8 + cap, z, w * 0.6, 0.2, d * 0.56, 'concrete');
-      }
-      // East/west views previously exposed completely blank side elevations.
-      for (let y = 4; y < h - 1; y += 3.4)
-        for (let k = -d / 2 + 2; k < d / 2 - 1; k += 3.2) {
-          const side = x < 0 ? 1 : -1;
-          this.add(
-            new THREE.PlaneGeometry(1.2, 1.6),
-            this.material('#536064'),
-            new THREE.Vector3(x + side * (w / 2 + 0.025), y, z + k),
-            new THREE.Euler(0, (side * Math.PI) / 2, 0),
-          );
-        }
-      for (let y = 4; y < h - 1; y += 3.4)
-        for (let k = -w / 2 + 2; k < w / 2 - 1; k += 3.2)
-          this.box(x + k, y, z + (z < 0 ? d / 2 + 0.02 : -d / 2 - 0.02), 1.2, 1.6, 0.05, '#536064');
-    }
-    // A staggered outer row fills gaps while leaving the nearer roof silhouettes readable.
-    for (let i = 0; i < 36; i++) {
-      const angle = ((i + 0.5) / 36) * Math.PI * 2;
-      const x = Math.sin(angle) * 232,
-        z = Math.cos(angle) * 232;
-      const height = 18 + ((i * 7) % 6) * 3.4;
-      const width = 29 + (i % 3) * 3;
-      this.box(x, height / 2, z, width, height, 24, i % 3 ? 'plaster' : 'industrial');
-      this.box(x, height + 0.15, z, width + 0.4, 0.3, 24.4, 'concrete');
-      for (let y = 3.4; y < height - 1; y += 3.4) {
-        for (let offset = -width / 2 + 2; offset < width / 2 - 1; offset += 3.4) {
-          const side = z < 0 ? 1 : -1;
-          this.add(
-            new THREE.PlaneGeometry(1.2, 1.6),
-            this.material('#536064'),
-            new THREE.Vector3(x + offset, y, z + side * 12.025),
-            new THREE.Euler(0, side < 0 ? Math.PI : 0, 0),
-          );
-        }
-        for (let offset = -10; offset < 11; offset += 3.4) {
-          const side = x < 0 ? 1 : -1;
-          this.add(
-            new THREE.PlaneGeometry(1.2, 1.6),
-            this.material('#536064'),
-            new THREE.Vector3(x + side * (width / 2 + 0.025), y, z + offset),
-            new THREE.Euler(0, (side * Math.PI) / 2, 0),
-          );
-        }
-      }
-    }
+  private clockTowerAndSky(): void {
     // A municipal clock tower frames the northern end of the square.
     this.box(0, 16, -83, 8, 32, 8, 'stone');
     this.box(0, 29.5, -83, 9.2, 0.6, 9.2, 'concrete');
@@ -1398,6 +1536,9 @@ export class City {
         top: { value: new THREE.Color('#7f9cae') },
         bottom: { value: new THREE.Color('#c3c6b8') },
         cloud: { value: new THREE.Color('#e5e7dc') },
+        sunDirection: { value: new THREE.Vector3() },
+        sunGlow: { value: 0.14 },
+        stars: { value: 0 },
         time: { value: 0 },
         detail: { value: 1 },
       },
@@ -1405,7 +1546,8 @@ export class City {
         void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
       fragmentShader: `
         uniform vec3 top, bottom, cloud;
-        uniform float time, detail;
+        uniform float time, detail, sunGlow, stars;
+        uniform vec3 sunDirection;
         varying vec3 direction;
         float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
         float noise(vec3 p){
@@ -1422,17 +1564,28 @@ export class City {
           if(detail>0.5) field=field*0.58+noise(p*2.03)*0.28+noise(p*4.07)*0.14;
           float cover=smoothstep(0.48,0.69,field)*smoothstep(0.03,0.28,d.y);
           vec3 color=mix(bottom,top,pow(max(d.y,0.0),0.65));
-          float glow=pow(max(dot(d,normalize(vec3(-32.0,52.0,28.0))),0.0),48.0);
-          color+=vec3(0.12,0.10,0.055)*glow;
+          float glow=pow(max(dot(d,sunDirection),0.0),38.0);
+          color+=vec3(1.0,0.77,0.54)*glow*sunGlow;
+          if(stars>0.01){
+            vec3 cell=d*146.0;
+            float point=1.0-smoothstep(0.066,0.185,length(fract(cell)-0.5));
+            color+=vec3(0.80,0.86,1.0)*point*step(0.981,hash(floor(cell)))*stars*
+              smoothstep(0.07,0.4,d.y)*0.55;
+          }
           color=mix(color,cloud,cover*0.72);
           gl_FragColor=vec4(color,1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     }));
-    this.scene.add(new THREE.Mesh(skyGeometry, skyMaterial));
+    this.skyDome = new THREE.Mesh(skyGeometry, skyMaterial);
+    this.skyDome.frustumCulled = false;
+    // A sky must be drawn behind the whole town, even when a cinematic can see past its mesh radius.
+    this.skyDome.renderOrder = -100;
+    this.scene.add(this.skyDome);
   }
   updateDoors(doors: Door[]): void {
+    this.beacons.updateDoors(doors);
     for (const d of doors) {
       let visual = this.doors.get(d.id);
       if (!visual) {
@@ -1462,7 +1615,7 @@ export class City {
         }
         const label = new THREE.Mesh(
           new THREE.PlaneGeometry(1.23, 0.31),
-          new THREE.MeshStandardMaterial({ color: '#ffffff' }),
+          new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
         );
         label.position.set(d.width / 2, 1.3, 0.102);
         pivot.add(label);
@@ -1474,15 +1627,18 @@ export class City {
         visual = { pivot, label, textureKey: '', angle: 0 };
         this.doors.set(d.id, visual);
       }
-      const text = d.group
-        ? 'AUTHORIZED PERSONNEL'
-        : d.public
-          ? 'SHARED ENTRANCE'
-          : d.owner
-            ? d.name
-            : `FOR SALE · $${d.price}`;
+      const house = houseFor(d.id);
+      const text = house
+        ? d.owner
+          ? 'Occupied · ' + (d.ownerName || 'Resident')
+          : 'Available to occupy'
+          : d.group
+          ? d.name
+          : d.public
+            ? 'Shared entrance'
+            : d.name;
       if (visual.textureKey !== text) {
-        const mat = visual.label.material as THREE.MeshStandardMaterial;
+        const mat = visual.label.material as THREE.MeshBasicMaterial;
         mat.map?.dispose();
         mat.map = labelTexture(
           text,
@@ -1502,20 +1658,71 @@ export class City {
     this.highDetail = quality === 'high';
     this.skyMaterial.uniforms.detail.value = this.highDetail ? 1 : 0;
   }
+  setDaylight(phase: number): void {
+    const fraction = phase - Math.floor(phase);
+    const cycle = fraction * 4;
+    const index = Math.floor(cycle);
+    const blend = cycle - index;
+    const from = daylightStops[index];
+    const to = daylightStops[(index + 1) % daylightStops.length];
+    const uniforms = this.skyMaterial.uniforms;
+    uniforms.top.value.lerpColors(from.sky, to.sky, blend);
+    uniforms.bottom.value.lerpColors(from.horizon, to.horizon, blend);
+    uniforms.cloud.value.lerpColors(from.cloud, to.cloud, blend);
+    this.lowClouds.color.copy(uniforms.cloud.value);
+    uniforms.sunGlow.value = THREE.MathUtils.lerp(from.glow, to.glow, blend);
+    this.hemisphere.color.lerpColors(from.hemisphere, to.hemisphere, blend);
+    this.hemisphere.groundColor.lerpColors(from.ground, to.ground, blend);
+    this.hemisphere.intensity = THREE.MathUtils.lerp(from.ambient, to.ambient, blend);
+    this.sun.color.lerpColors(from.light, to.light, blend);
+    this.sun.intensity = THREE.MathUtils.lerp(from.sun, to.sun, blend);
+    if (this.scene.fog) this.scene.fog.color.copy(uniforms.bottom.value);
+    const angle = cycle * Math.PI / 2;
+    const height = Math.sin(angle);
+    this.sunOffset.set(-Math.cos(angle) * 49, 12 + Math.abs(height) * 48, 17 + 14 * height);
+    uniforms.sunDirection.value.copy(this.sunOffset).normalize();
+    uniforms.stars.value = THREE.MathUtils.smoothstep(-height, 0.10, 0.83);
+    // Warm fixtures become visible while sky light remains, and fade through sunrise.
+    const dusk = THREE.MathUtils.smoothstep(fraction, 0.285, 0.485);
+    const lateNight = 1 - THREE.MathUtils.smoothstep(fraction, 0.96, 1.14);
+    const dawn = 1 - THREE.MathUtils.smoothstep(fraction + 1, 0.96, 1.14);
+    this.lampStrength = 0.11 + 0.89 * (dusk * lateNight + dawn);
+    this.material('house-window').emissiveIntensity = 0.04 + 0.15 * this.lampStrength;
+    this.material('house-window-lit').emissiveIntensity = 0.08 + 1.04 * this.lampStrength;
+    this.material('house-lantern').emissiveIntensity = 0.20 + 1.52 * this.lampStrength;
+    this.material('street-lantern').emissiveIntensity = 0.14 + 1.80 * this.lampStrength;
+  }
   update(time: number, dt: number, focus: Vec3): void {
+    this.skyDome.position.set(focus.x, focus.y, focus.z);
+    this.beacons.animate(time);
+    this.drones.update(time);
+    // Reuse two unshadowed lights rather than adding a light source to each lamp.
+    for (let i = 0; i < this.districtLights.length; i++) {
+      const bestDistance = { distance: Infinity, position: undefined as THREE.Vector3 | undefined };
+      for (const position of this.lampPositions) {
+        if (i > 0 && this.districtLights[0].position.equals(position)) continue;
+        const distance = (position.x - focus.x) ** 2 + (position.z - focus.z) ** 2;
+        if (distance < bestDistance.distance) Object.assign(bestDistance, { distance, position });
+      }
+      const light = this.districtLights[i];
+      if (bestDistance.position) light.position.copy(bestDistance.position);
+      light.intensity = 26 * this.lampStrength * (1 - THREE.MathUtils.smoothstep(bestDistance.distance, 64, 250));
+    }
     for (const lamp of this.interiorLights) {
       const dx = focus.x - lamp.position.x,
         dy = focus.y - lamp.position.y,
         dz = focus.z - lamp.position.z;
       const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      lamp.intensity = this.highDetail ? 9 * (1 - THREE.MathUtils.smoothstep(distance, 12, 18)) : 0;
+      lamp.intensity = this.highDetail
+        ? (4.8 + 7.0 * this.lampStrength) * (1 - THREE.MathUtils.smoothstep(distance, 12, 18))
+        : 0;
       lamp.visible = lamp.intensity > 0;
     }
     this.skyMaterial.uniforms.time.value = time;
     // Keep detailed shadows around the viewer as they enter the outer neighborhoods.
     const x = Math.round(focus.x / 8) * 8,
       z = Math.round(focus.z / 8) * 8;
-    this.sun.position.set(x - 32, 52, z + 28);
+    this.sun.position.set(x + this.sunOffset.x, this.sunOffset.y, z + this.sunOffset.z);
     this.sun.target.position.set(x, 0, z);
     for (const visual of this.doors.values())
       visual.pivot.rotation.y = THREE.MathUtils.damp(visual.pivot.rotation.y, visual.angle, 12, dt);
@@ -1534,14 +1741,18 @@ export class City {
       const t = (time * 0.75 + (i % 16) / 16) % 1;
       const u = 1 - t;
       const radius = u * u * 1.08 + 2 * u * t * 1.62 + t * t * 2.05;
-      const height = u * u * 1.47 + 2 * u * t * 1.9 + t * t * 0.5;
+      const height = u * u * 1.47 + 2 * u * t * 1.9 + t * t * FOUNTAIN.water;
       drops.setXYZ(i, Math.cos(angle) * radius, height, 9 + Math.sin(angle) * radius);
     }
     drops.needsUpdate = true;
     for (let i = 0; i < 16; i++) {
       const angle = (Math.floor(i / 2) * Math.PI) / 4;
       const phase = (time * 0.7 + (i % 2) * 0.5) % 1;
-      this.rippleTransform.position.set(Math.cos(angle) * 2.05, 0.515, 9 + Math.sin(angle) * 2.05);
+      this.rippleTransform.position.set(
+        Math.cos(angle) * 2.05,
+        FOUNTAIN.water + 0.018,
+        9 + Math.sin(angle) * 2.05,
+      );
       this.rippleTransform.rotation.x = -Math.PI / 2;
       this.rippleTransform.scale.setScalar(0.03 + phase * 0.21);
       this.rippleTransform.updateMatrix();

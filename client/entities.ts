@@ -5,7 +5,7 @@ import { JOBS, WEAPONS, entitySize } from '../shared/catalog.ts';
 import type { Box, Entity, Player, WeaponId } from '../shared/types.ts';
 import { labelTexture } from './world.ts';
 import { animateFirearm, firearmGrips, firearmMotion, poseArm, toolGrips } from './weapon-motion.ts';
-import { dampAngle, poseLeg } from './avatar-motion.ts';
+import { poseLeg, unwrapAngle } from './avatar-motion.ts';
 import { startCollapse, updateCollapse } from './death-motion.ts';
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
@@ -209,11 +209,13 @@ export interface Avatar {
   rightArm: THREE.Group;
   label: THREE.Sprite;
   job: string;
+  wardrobe?: number;
   phase: number;
   speed: number;
   crouch: number;
   airborne: number;
   pitch: number;
+  targetYaw: number;
   velocity: THREE.Vector3;
   last: THREE.Vector3;
   labelKey: string;
@@ -270,7 +272,9 @@ function batchModelPart(group: THREE.Group): void {
 }
 export function makeAvatar(player: Player): Avatar {
   const root = new THREE.Group();
-  const color = JOBS[player.job].color;
+  const coats = ['#357c8a', '#a7583d', '#7462a5', '#51845b', '#be8838'];
+  const accent = (player.id.charCodeAt(0) + player.id.charCodeAt(player.id.length - 1)) % coats.length;
+  const color = (player.wardrobe ?? 0) & 1 ? '#af5c58' : player.job === 'citizen' ? coats[accent] : JOBS[player.job].color;
   const police = ['police', 'chief'].includes(player.job);
   const suit = ['boss', 'mayor'].includes(player.job);
   const hitman = player.job === 'hitman';
@@ -334,6 +338,10 @@ export function makeAvatar(player: Player): Avatar {
   if (!police && !cook && !['hobo', 'thief'].includes(player.job)) {
     const fringe = sphere(head, -0.036, 0.262, -0.081, 0.072, hair, [1.3, 0.37, 0.68]);
     fringe.rotation.z = -0.22;
+  }
+  if ((player.wardrobe ?? 0) & 2) {
+    sphere(head, 0, 0.245, 0.012, 0.158, '#b77942', [1, 0.59, 1.04]);
+    box(head, 0, 0.241, -0.153, 0.254, 0.037, 0.145, '#855130');
   }
   if (police) {
     cylinder(head, 0, 0.28, 0.012, 0.15, 0.144, 0.085, '#293c4b');
@@ -476,16 +484,22 @@ export function makeAvatar(player: Player): Avatar {
     rightFoot: rightLeg.foot,
     label,
     job: player.job,
+    wardrobe: player.wardrobe,
     phase: 0,
     speed: 0,
     crouch: Number(player.crouch),
     airborne: Number(!player.grounded),
     pitch: player.pitch,
+    targetYaw: player.yaw,
     velocity: new THREE.Vector3(),
     last: new THREE.Vector3(player.x, player.y, player.z),
     labelKey: '',
   };
 }
+export function trackAvatarHeading(avatar: Avatar, yaw: number): void {
+  avatar.targetYaw = unwrapAngle(avatar.targetYaw, yaw);
+}
+
 export function updateAvatar(
   a: Avatar,
   p: Player,
@@ -514,7 +528,7 @@ export function updateAvatar(
     a.crouch = Number(p.crouch);
     a.airborne = Number(!p.grounded);
     a.pitch = p.pitch;
-    a.root.rotation.y = p.yaw;
+    a.targetYaw = a.root.rotation.y = p.yaw;
   }
   a.seenAlive = true;
   if (a.root.position.distanceTo(dest) > 5) {
@@ -525,7 +539,7 @@ export function updateAvatar(
     a.crouch = Number(p.crouch);
     a.airborne = Number(!p.grounded);
     a.pitch = p.pitch;
-    a.root.rotation.y = p.yaw;
+    a.targetYaw = a.root.rotation.y = p.yaw;
   } else a.root.position.lerp(dest, 1 - Math.exp(-14 * dt));
   const velocity = a.root.position.clone().sub(a.last).setY(0).divideScalar(Math.max(dt, 0.001));
   velocity.clampLength(0, 8);
@@ -535,7 +549,8 @@ export function updateAvatar(
   a.crouch = THREE.MathUtils.damp(a.crouch, Number(p.crouch), 14, dt);
   a.airborne = THREE.MathUtils.damp(a.airborne, Number(!p.grounded), 14, dt);
   a.pitch = THREE.MathUtils.damp(a.pitch, p.pitch, 18, dt);
-  a.root.rotation.y = dampAngle(a.root.rotation.y, p.yaw, 18, dt);
+  trackAvatarHeading(a, p.yaw);
+  a.root.rotation.y = THREE.MathUtils.damp(a.root.rotation.y, a.targetYaw, 18, dt);
   const travel = a.velocity.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -a.root.rotation.y);
   if (a.speed > 0.001) travel.divideScalar(a.speed);
   const walking = Math.min(a.speed / 3, 1) * (1 - a.airborne);

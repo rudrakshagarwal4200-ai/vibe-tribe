@@ -1,0 +1,450 @@
+import {
+  STUDIO_COLORS, STUDIO_DECOR, STUDIO_PARTS, STUDIO_SLOTS,
+  STUDIO_ART_SHEET, STUDIO_LAYOUT_LIMIT, studioVolume,
+  STUDIO_CAR_RECIPE, STUDIO_CRAFT_PARTS, STUDIO_MATERIAL_PRICE, STUDIO_VEHICLE_RECIPES,
+  type StudioClientMessage, type StudioDecor, type StudioPart, type StudioRoom, type StudioServerMessage,
+  type StudioCraftPart, type StudioSlot, type StudioVehicleCategory, type StudioView,
+} from '../shared/vibe-studio.ts';
+import { districtDollars } from './district-insights.ts';
+
+export const roomProfileLink = (house: string) => '/profile.html?room=' + encodeURIComponent(house);
+type Command = Exclude<StudioClientMessage, { action: 'state' }>;
+type Result = Extract<StudioServerMessage, { type: 'studio-result' }>;
+type Generation = 'generate' | 'generate-part';
+const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll('-', ' ');
+
+export class RoomStudio {
+  view?: StudioView;
+  private key?: string;
+  private generating?: Generation;
+  private status = '';
+  private result?: Result['app'];
+  private category: StudioVehicleCategory = 'car';
+  private studioPanel?: HTMLElement;
+  private readonly sections = new Map<string, { element: HTMLElement; markup: string }>();
+  private readonly escape: (value: unknown) => string;
+  send: (message: StudioClientMessage) => boolean = () => false;
+  sessionToken: () => string | undefined = () => undefined;
+  drive: (id: string) => void = () => {};
+
+  constructor(private readonly root: HTMLElement, escape: (value: unknown) => string) {
+    this.escape = escape;
+    root.addEventListener('submit', (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.dataset.studioForm) return;
+      event.preventDefault();
+      if (form.reportValidity()) void this.submit(form);
+    });
+    root.addEventListener('click', (event) => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('button[data-studio-action]');
+      if (button && !button.disabled) void this.click(button);
+    });
+    root.addEventListener('change', (event) => {
+      const select = event.target;
+      if (!(select instanceof HTMLSelectElement) || !select.matches('[data-studio-provider]') || !select.form) return;
+      const remote = select.value === 'mcp';
+      const panel = select.form.querySelector<HTMLElement>('[data-mcp-field]')!;
+      const endpoint = panel.querySelector('input')!;
+      const key = select.form.querySelector<HTMLInputElement>('input[name="key"]')!;
+      panel.hidden = !remote;
+      endpoint.required = remote;
+      endpoint.disabled = !remote;
+      key.required = !remote;
+      key.value = '';
+      select.form.querySelector('[data-provider-label]')!.textContent = remote ? 'MCP Bearer token (optional)' : 'API key';
+    });
+  }
+
+  receive(message: StudioServerMessage): void {
+    if (message.type === 'studio-state') {
+      if (JSON.stringify(this.view) === JSON.stringify(message.studio)) return;
+      if (this.view?.owned?.house !== message.studio.owned?.house || !message.studio.owned?.hasApiKey)
+        this.key = undefined;
+      if (!message.studio.owned) this.clearProviderInputs();
+      this.view = message.studio;
+      this.render();
+      return;
+    }
+    if (message.apiKey) this.key = message.apiKey;
+    if (message.ok && message.action === 'revoke-key') this.key = undefined;
+    if (this.generating === message.action) this.generating = undefined;
+    this.status = message.message;
+    this.result = message.app;
+    if (message.apiKey || message.action === 'revoke-key') this.render();
+    this.renderFeedback();
+  }
+
+  reset(): void {
+    this.clearProviderInputs();
+    this.view = undefined;
+    this.key = undefined;
+    this.generating = undefined;
+    this.result = undefined;
+    this.status = '';
+    this.studioPanel = undefined;
+    this.sections.clear();
+  }
+
+  clearProviderInputs(): void {
+    for (const input of this.root.querySelectorAll<HTMLInputElement>('form[data-studio-form] input[type="password"]'))
+      input.value = '';
+  }
+
+  private post(message: Command): boolean {
+    if (this.send(message)) return true;
+    this.status = 'The district connection is unavailable. Reconnect and try again.';
+    this.result = undefined;
+    this.renderFeedback();
+    return false;
+  }
+
+  private async click(button: HTMLButtonElement): Promise<void> {
+    const { studioAction, target, value } = button.dataset;
+    const house = this.view?.owned?.house;
+    if (studioAction === 'drive' && target) this.drive(target);
+    if (studioAction === 'category' && target && Object.hasOwn(STUDIO_VEHICLE_RECIPES, target)) {
+      this.category = target as StudioVehicleCategory;
+      this.render();
+    }
+    if (studioAction === 'buy-guide' && target) this.post({ type: 'studio', action: 'buy-guide', part: target as StudioCraftPart });
+    if (studioAction === 'craft-part' && target && house) this.post({ type: 'studio', action: 'craft-part', house, designId: target });
+    if (studioAction === 'copy-key' || studioAction === 'copy-address') {
+      const field = button.parentElement?.querySelector('input');
+      if (!field) return;
+      try {
+        await navigator.clipboard.writeText(field.value);
+        this.status = studioAction === 'copy-key' ? 'Room key copied.' : 'MCP address copied.';
+      } catch {
+        field.focus();
+        field.select();
+        this.status = 'Press Ctrl+C to copy the selected text.';
+      }
+      this.result = undefined;
+      this.renderFeedback();
+    }
+    if (studioAction === 'download-brief' && this.key) {
+      try {
+        const response = await fetch(STUDIO_ART_SHEET, { headers: { Authorization: 'Bearer ' + this.key } });
+        if (!response.ok || response.headers.get('Content-Type') !== 'application/pdf') throw new Error();
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'vibe-tribe-room-template.pdf';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        this.status = 'Art brief downloaded.';
+      } catch {
+        this.status = 'The art brief could not be downloaded. Check your room key and try again.';
+      }
+      this.renderFeedback();
+    }
+    if (studioAction === 'private-image' && target) {
+      const token = this.sessionToken();
+      const preview = button.parentElement?.querySelector<HTMLImageElement>('[data-private-preview]');
+      if (!token || !preview) return;
+      try {
+        const response = await fetch('/api/studio/image/' + encodeURIComponent(target), { headers: { Authorization: 'Bearer ' + token } });
+        if (!response.ok) throw new Error('Preview unavailable.');
+        const url = URL.createObjectURL(await response.blob());
+        preview.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+        preview.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
+        preview.src = url;
+        preview.hidden = false;
+      } catch {
+        this.status = 'The private image could not be opened.';
+        this.renderFeedback();
+      }
+    }
+    if (house && (studioAction === 'issue-key' || studioAction === 'revoke-key' || studioAction === 'submit'))
+      this.post({ type: 'studio', action: studioAction, house });
+    if (target && (studioAction === 'buy-listing' || studioAction === 'cancel-listing'))
+      this.post({ type: 'studio', action: studioAction, listing: target });
+    if (target && value && studioAction === 'run-app')
+      this.post({ type: 'studio', action: 'run-app', house: target, prop: value as StudioSlot });
+  }
+
+  private async submit(form: HTMLFormElement): Promise<void> {
+    const values = new FormData(form);
+    const string = (name: string) => String(values.get(name) ?? '').trim();
+    const number = (name: string) => Number(string(name));
+    const house = this.view?.owned?.house;
+    switch (form.dataset.studioForm) {
+      case 'draft': {
+        if (!house) return;
+        let layout: unknown;
+        try {
+          layout = JSON.parse(string('layout') || '[]');
+          if (!Array.isArray(layout)) throw new Error('Expected an array.');
+        } catch {
+          this.status = 'Enter the 3D layout as a JSON array of blocks.';
+          this.renderFeedback();
+          return;
+        }
+        const decor: StudioDecor[] = [];
+        for (const slot of STUDIO_SLOTS) {
+          const kind = string(slot) as StudioDecor['kind'];
+          if (!STUDIO_DECOR.includes(kind)) continue;
+          const item: StudioDecor = { slot, kind, color: string(slot + '-color'), label: string(slot + '-label') };
+          const app = string(slot + '-app');
+          const text = string(slot + '-text');
+          if (kind === 'terminal' && (app === 'note' || app === 'counter')) item.app = { kind: app, text };
+          if (kind === 'terminal' && app === 'poll') item.app = { kind: app, text, options: [string(slot + '-a'), string(slot + '-b')] };
+          decor.push(item);
+        }
+        this.post({ type: 'studio', action: 'save-draft', house, proposal: { title: string('title'), description: string('description'), decor, layout } });
+        break;
+      }
+      case 'generate':
+      case 'generate-part': {
+        if (!house || this.generating) return;
+        const target = string('provider');
+        const password = form.elements.namedItem('key') as HTMLInputElement;
+        const apiKey = password.value.trim();
+        const integration = target === 'mcp'
+          ? { kind: 'mcp' as const, url: string('endpoint'), apiKey: apiKey || undefined }
+          : { kind: target === 'gemini' ? 'gemini' as const : 'openai' as const, apiKey };
+        const prompt = string('prompt');
+        if (!prompt || (target !== 'mcp' && !apiKey)) {
+          this.status = 'Enter your API key and room instructions.';
+          this.result = undefined;
+          this.renderFeedback();
+          return;
+        }
+        const action = form.dataset.studioForm;
+        const posted = this.post(action === 'generate-part'
+          ? { type: 'studio', action, house, category: this.category, part: string('part') as StudioCraftPart, prompt, integration }
+          : { type: 'studio', action: 'generate', house, prompt, integration });
+        if (posted) {
+          password.value = '';
+          this.generating = action;
+          this.status = 'Generating a private draft…';
+          this.result = undefined;
+          this.renderFeedback();
+        }
+        break;
+      }
+      case 'upload': {
+        const file = values.get('png');
+        if (!this.key || !(file instanceof File) || !file.size) return;
+        try {
+          const r = await fetch('/api/studio/image', {
+            method: 'POST', headers: { 'Content-Type': 'image/png', Authorization: 'Bearer ' + this.key }, body: file,
+          });
+          const result = await r.json().catch(() => null) as { error?: string } | null;
+          this.status = r.ok ? 'Artwork saved privately and sent for administrator review.' : result?.error ?? 'The PNG could not be uploaded.';
+          if (r.ok) this.send({ type: 'studio', action: 'state' });
+        } catch { this.status = 'The upload failed. Check your connection and retry.'; }
+        this.renderFeedback();
+        break;
+      }
+      case 'review':
+        this.post({ type: 'studio', action: 'review', house: string('house'), revision: string('revision'), approve: string('decision') === 'publish', note: string('note') });
+        break;
+      case 'rent':
+        if (house) this.post({ type: 'studio', action: 'list-rental', house, price: number('price'), days: number('days') });
+        break;
+      case 'parts':
+        this.post({ type: 'studio', action: 'buy-parts', part: string('part') as StudioPart, quantity: number('quantity') });
+        break;
+      case 'materials':
+        this.post({ type: 'studio', action: 'buy-material', quantity: number('quantity') });
+        break;
+      case 'craft':
+        if (house) {
+          const components = STUDIO_CAR_RECIPE.map((part) => string(part)) as [string, string, string, string];
+          this.post({ type: 'studio', action: 'craft-car', house, name: string('name'), category: this.category, components });
+        }
+        break;
+      case 'sell': {
+        const car = string('car');
+        const component = string('component');
+        const item = car ? { kind: 'car' as const, car } : component ? { kind: 'component' as const, component } : { kind: 'part' as const, part: string('part') as StudioPart };
+        this.post({ type: 'studio', action: 'list-item', item, price: number('price'), quantity: car || component ? undefined : number('quantity') });
+        break;
+      }
+      case 'app':
+        this.post({ type: 'studio', action: 'run-app', house: string('house'), prop: string('slot') as StudioSlot, input: number('choice') });
+        break;
+    }
+  }
+
+  private renderFeedback(): void {
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-generate-submit]')) {
+      button.disabled = this.generating !== undefined;
+      button.textContent = button.form?.dataset.studioForm === this.generating
+        ? 'Generating…' : button.dataset.generateSubmit!;
+    }
+    const output = this.root.querySelector('[data-studio-status]');
+    if (!output) return;
+    if (!this.result) { output.textContent = this.status; return; }
+    const app = this.result;
+    output.textContent = app.kind === 'note' ? app.text : app.kind === 'counter' ? `${app.text} · ${app.count}`
+      : `${app.text} · ${app.options[0]} (${app.votes[0]}) · ${app.options[1]} (${app.votes[1]})`;
+  }
+
+  render(): void {
+    const panel = this.root.querySelector<HTMLElement>('[data-studio-page]');
+    if (!panel) return;
+    if (!this.view) panel.innerHTML = '<p>Loading district records…</p>';
+    else if (panel.dataset.studioPage === 'market') panel.innerHTML = this.market(this.view);
+    else this.updateStudio(panel, this.studio(this.view));
+    this.renderFeedback();
+  }
+
+  private updateStudio(panel: HTMLElement, html: string): void {
+    if (panel !== this.studioPanel) {
+      this.studioPanel = panel;
+      this.sections.clear();
+      panel.replaceChildren();
+    }
+    const draft = document.createElement('template');
+    draft.innerHTML = html;
+    for (const next of Array.from(draft.content.children) as HTMLElement[]) {
+      const key = next.dataset.studioSection!;
+      const old = this.sections.get(key);
+      const markup = next.outerHTML;
+      if (old?.markup === markup) continue;
+      if (old) {
+        if (old.element instanceof HTMLDetailsElement && next instanceof HTMLDetailsElement)
+          next.open = old.element.open;
+        const expanded = new Set([...old.element.querySelectorAll<HTMLDetailsElement>('details[open][data-editor]')]
+          .map((detail) => detail.dataset.editor));
+        for (const detail of next.querySelectorAll<HTMLDetailsElement>('details[data-editor]'))
+          detail.open = expanded.has(detail.dataset.editor);
+        old.element.replaceWith(next);
+      } else panel.append(next);
+      this.sections.set(key, { element: next, markup });
+    }
+  }
+
+  room(room: StudioRoom): string {
+    const e = this.escape;
+    return `<div class="studio-box"><h3>${e(room.proposal.title)}</h3><p>${e(room.proposal.description)}</p>
+      ${room.imageUrl ? `<img class="studio-preview" src="${e(room.imageUrl)}" alt="${e(room.proposal.title)} room artwork">` : ''}
+      <a class="studio-link" href="${roomProfileLink(room.house)}" target="_blank" rel="noopener">Open public profile ↗</a>
+      ${room.proposal.decor.filter(({ app }) => app).map(({ slot, label: name, app }) => app?.kind === 'poll'
+        ? `<form class="studio-actions" data-studio-form="app"><input type="hidden" name="house" value="${e(room.house)}"><input type="hidden" name="slot" value="${slot}"><label>${e(name)}<select name="choice"><option value="0">${e(app.options[0])}</option><option value="1">${e(app.options[1])}</option></select></label><button>Vote</button></form>`
+        : `<button data-studio-action="run-app" data-target="${e(room.house)}" data-value="${slot}">${e(name || label(app!.kind))}</button>`).join('')}
+      <p data-studio-status role="status"></p></div>`;
+  }
+
+  private connectionFields(configured: boolean): string {
+    return `<label>AI provider<select name="provider" data-studio-provider>
+      <option value="openai">OpenAI</option><option value="gemini">Gemini</option><option value="mcp">MCP server</option>
+    </select></label>
+    <div data-mcp-field hidden>
+      <label>MCP server URL<input type="url" name="endpoint" placeholder="https://your-server.example/mcp" maxlength="240" autocomplete="off" spellcheck="false" disabled></label>
+      <p class="studio-help">${configured ? 'Use an MCP server configured for this district.'
+        : 'This district has no remote MCP server configured. To link Codex or another MCP client, use Connect an agent below.'}</p>
+    </div>
+    <label><span data-provider-label>API key</span><input type="password" name="key" minlength="8" maxlength="512" autocomplete="off" spellcheck="false" required></label>`;
+  }
+
+  private studio(view: StudioView): string {
+    const e = this.escape;
+    const workspace = view.owned;
+    const proposal = workspace?.draft;
+    const volume = workspace && studioVolume(workspace.house);
+    const options = (values: readonly string[], chosen?: string) => values.map((value) => `<option value="${e(value)}"${value === chosen ? ' selected' : ''}>${e(label(value))}</option>`).join('');
+    const slots = STUDIO_SLOTS.map((slot) => {
+      const item = proposal?.decor.find((item) => item.slot === slot);
+      const app = item?.app;
+      return `<details data-editor="${slot}"><summary>${label(slot)} · ${item ? label(item.kind) : 'Empty'}</summary><div class="studio-form-grid">
+        <label>Object<select name="${slot}"><option value="">Empty</option>${options(STUDIO_DECOR, item?.kind)}</select></label>
+        <label>Color<select name="${slot}-color">${STUDIO_COLORS.map((color) => `<option value="${color}"${item?.color === color ? ' selected' : ''}>${color}</option>`).join('')}</select></label>
+        <label>Display label<input name="${slot}-label" value="${e(item?.label)}" maxlength="48"></label>
+        <label>Terminal app<select name="${slot}-app"><option value="">None</option>${options(['note', 'counter', 'poll'], app?.kind)}</select></label>
+        <label>App text<input name="${slot}-text" value="${e(app?.text)}" maxlength="180"></label>
+        <label>Poll option A<input name="${slot}-a" value="${e(app?.kind === 'poll' ? app.options[0] : '')}" maxlength="40"></label>
+        <label>Poll option B<input name="${slot}-b" value="${e(app?.kind === 'poll' ? app.options[1] : '')}" maxlength="40"></label>
+      </div></details>`;
+    }).join('');
+    const editor = workspace ? `<details data-studio-section="editor" class="studio-box studio-disclosure"><summary>Edit manually</summary>
+      ${volume ? `<p>${volume.width.toFixed(1)} × ${volume.depth.toFixed(1)} m inside, ${(volume.roof.eave + volume.roof.rise - volume.floor).toFixed(1)} m to the ridge.</p>` : ''}
+      <form data-studio-form="draft" class="studio-form"><label>Room title<input name="title" required maxlength="48" value="${e(proposal?.title)}"></label>
+      <label>About the room<textarea name="description" required maxlength="240">${e(proposal?.description)}</textarea></label>${slots}
+      <details data-editor="layout"><summary>Custom 3D layout</summary><div class="studio-form">
+        <p>Place up to ${STUDIO_LAYOUT_LIMIT} solid blocks. Use local metres for the centre (x, y, z) and size (w, h, d). The entrance is on +z.</p>
+        <label>Layout JSON<textarea name="layout" rows="7" spellcheck="false">${e(JSON.stringify(proposal?.layout ?? [], undefined, 2))}</textarea></label>
+        <p>Example <code>{"x":-3,"y":0.58,"z":0,"w":4,"h":1,"d":2,"color":"#735842"}</code></p>
+      </div></details><button class="primary" type="submit">Save private draft</button></form></details>`
+      : '<section data-studio-section="editor" hidden></section>';
+    const publish = workspace ? `<section data-studio-section="review-status" class="studio-review-status">
+      <span>Room status <strong class="studio-pill">${label(workspace.status)}</strong></span>
+      ${workspace.note ? `<p>${e(workspace.note)}</p>` : ''}
+      ${proposal && workspace.status !== 'submitted' && workspace.status !== 'approved' ? '<button type="button" data-studio-action="submit">Submit for review</button>' : ''}</section>`
+      : '<section data-studio-section="review-status" hidden></section>';
+    const provider = workspace ? `<section data-studio-section="provider" class="studio-box studio-build"><h3>Build with AI</h3><p class="studio-help">Generate a private room draft for the district admin to review.</p>
+      <form class="studio-form" data-studio-form="generate">
+        ${this.connectionFields(view.mcpConfigured)}
+        <label>Describe your room<textarea name="prompt" rows="3" required maxlength="1000" placeholder="Describe the space you want to build."></textarea></label>
+        <button type="submit" class="primary" data-generate-submit="Generate draft">Generate draft</button></form></section>`
+      : '<section data-studio-section="provider" class="studio-box"><p>Occupy a house to start building and connect an AI agent.</p></section>';
+    const agent = workspace ? `<details data-studio-section="agent" class="studio-box studio-disclosure"><summary>Connect an agent or upload artwork</summary>
+      <p>Use this address in your Streamable HTTP client and add the room key as its Bearer token. The key lets agents read the project source and draft decorations for this house.</p>
+      <p class="studio-help">Agent and artwork saves go to the admin’s review queue. The approved room stays public until a new revision is accepted.</p>
+      <div class="studio-copy"><label>MCP address<input type="text" readonly value="${e(location.origin)}/api/studio/mcp"></label>
+      <button type="button" data-studio-action="copy-address">Copy address</button></div>
+      <div class="studio-actions">
+        ${!this.key ? `<button type="button" data-studio-action="issue-key">${workspace.hasApiKey ? 'Replace room key' : 'Create room key'}</button>` : ''}
+        ${workspace.hasApiKey ? '<button type="button" data-studio-action="revoke-key">Revoke room key</button>' : ''}
+      </div>
+      ${this.key ? `<div class="studio-copy"><label>Room key<input type="text" readonly autocomplete="off" value="${e(this.key)}"></label><button type="button" data-studio-action="copy-key">Copy key</button></div>
+      <p class="studio-help">For REST, use the same key with <code>/api/studio</code>.</p>
+      <hr><button type="button" data-studio-action="download-brief">Download the PDF art brief</button>
+      <form data-studio-form="upload" class="studio-form"><label>Transparent PNG, up to 512 × 512<input name="png" type="file" accept="image/png" required></label><button type="submit">Upload and request review</button></form>`
+        : '<p class="studio-help">A room key also unlocks the PDF brief and PNG upload.</p>'}
+      ${workspace.hasImage ? `<div><button type="button" data-studio-action="private-image" data-target="${e(workspace.house)}">Preview room artwork</button><img class="studio-preview" alt="Private room artwork" data-private-preview hidden></div>` : ''}
+      </details>` : '<section data-studio-section="agent" hidden></section>';
+    const review = view.review.length ? `<section data-studio-section="review" class="studio-box"><h3>Approval queue</h3>${view.review.map((room) => `<article>
+      <h4>${e(room.proposal.title)} · ${e(room.houseName)}</h4><p>${e(room.proposal.description)}</p><p>${room.proposal.decor.map((item) => `${label(item.slot)} / ${label(item.kind)} ${e(item.label)}`).join(' · ')}</p>
+      ${room.hasImage ? `<div><button data-studio-action="private-image" data-target="${e(room.house)}">Preview artwork</button><img class="studio-preview" alt="Submitted room artwork" data-private-preview hidden></div>` : ''}
+      <form data-studio-form="review" class="studio-actions"><input type="hidden" name="house" value="${e(room.house)}"><input type="hidden" name="revision" value="${room.revision}">
+      <label>Decision<select name="decision"><option value="publish">Approve</option><option value="return">Return for changes</option></select></label>
+      <label>Review note<input name="note" maxlength="180"></label><button>Save decision</button></form></article>`).join('')}</section>` : '<section data-studio-section="review" hidden></section>';
+    return `<header data-studio-section="title" class="studio-heading"><h2>Room Studio</h2>${workspace ? `<p>${e(workspace.houseName)}</p>` : ''}</header>
+      <p data-studio-section="feedback" data-studio-status role="status"></p>${provider}${agent}${editor}${publish}${review}
+      <details data-studio-section="published" class="studio-box studio-disclosure"${view.rooms.length ? '' : ' hidden'}><summary>Published rooms</summary>
+      ${view.rooms.map((room) => `<a class="studio-link" href="${roomProfileLink(room.house)}" target="_blank" rel="noopener">${e(room.proposal.title)} · ${e(room.houseName)} ↗</a>`).join('')}</details>`;
+  }
+
+  private market(view: StudioView): string {
+    const e = this.escape;
+    const parts = Object.entries(STUDIO_PARTS).map(([id, part]) => `<option value="${id}">${part.name} · ${districtDollars(part.price)}</option>`).join('');
+    const cars = view.inventory.cars;
+    const listings = view.listings.map((item) => `<li><div><strong>${e(item.kind === 'rental' ? item.houseName + ' · ' + item.days + ' day lease' : item.kind === 'car' ? item.car.name + ' · ' + label(item.car.category ?? 'car') : item.kind === 'component' ? item.component.label + ' · ' + item.component.variant : STUDIO_PARTS[item.part].name + ' × ' + item.quantity)}</strong>
+      <p>${e(item.shopName ?? item.sellerName)} · ${districtDollars(item.price)}</p></div>
+      <button data-studio-action="${item.own ? 'cancel-listing' : 'buy-listing'}" data-target="${e(item.id)}">${item.own ? 'Cancel listing' : item.kind === 'rental' ? 'Rent' : 'Buy'}</button></li>`).join('');
+    return `<p data-studio-status role="status">${e(this.status)}</p>
+      <section class="studio-box"><h3>Resident listings</h3>${listings ? `<ul class="studio-list">${listings}</ul>` : '<p>No active listings.</p>'}</section>
+      ${this.workshop(view)}
+      <section class="studio-box"><h3>Garage and stock</h3>${cars.length ? `<ul class="studio-list">${cars.map((car) => `<li>${e(car.name)} · ${label(car.category ?? 'car')}${car.category === 'shuttle' ? '<span>Use your home launch pad</span>' : `<button data-studio-action="drive" data-target="${e(car.id)}">Drive</button>`}</li>`).join('')}</ul>` : '<p>No vehicles owned.</p>'}
+      <form class="studio-actions" data-studio-form="sell"><label>Finished vehicle<select name="car"><option value="">None</option>${cars.map((car) => `<option value="${e(car.id)}">${e(car.name)}</option>`).join('')}</select></label><label>Crafted component<select name="component"><option value="">None</option>${view.inventory.workshop.components.map((item) => `<option value="${e(item.id)}">${e(item.label)} · ${e(item.variant)}</option>`).join('')}</select></label><label>Stock part<select name="part">${parts}</select></label><label>Stock quantity<input type="number" name="quantity" min="1" value="1" required></label><label>Asking price ($)<input type="number" name="price" min="1" required></label><button>List for sale</button></form></section>
+      <section class="studio-box"><h3>House leases</h3>${view.rentals.length ? `<ul class="studio-list">${view.rentals.map((rental) => `<li>${e(rental.houseName)}<span>${e(rental.renterName)} · ends ${e(new Date(rental.expires).toLocaleString())}</span></li>`).join('')}</ul>` : '<p>No active leases.</p>'}
+      ${view.owned ? '<form class="studio-actions" data-studio-form="rent"><label>Lease price ($)<input type="number" name="price" min="1" required></label><label>Days<input type="number" name="days" min="1" max="30" value="1" required></label><button>List my house for rent</button></form>' : ''}</section>`;
+  }
+
+  private workshop(view: StudioView): string {
+    const e = this.escape;
+    const { guides, material, components } = view.inventory.workshop;
+    const recipe = STUDIO_VEHICLE_RECIPES[this.category];
+    const slots = STUDIO_CAR_RECIPE.map((part) => {
+      const item = recipe.parts[part];
+      const cost = STUDIO_CRAFT_PARTS[part];
+      const guide = guides.includes(part);
+      const draft = view.owned?.partDrafts.find((design) => design.part === part && (design.category ?? 'car') === this.category);
+      const variantList = item.variants.join(', ');
+      return `<details><summary>${e(item.name)}${draft ? ' · ' + e(draft.variant) : ''}</summary><div class="studio-form">
+        ${guide ? `<p>Guidebook · ${e(variantList)} · ${cost.materialCost} material units for each component</p>`
+        : `<button data-studio-action="buy-guide" data-target="${part}">Buy guidebook · ${districtDollars(cost.guidePrice)}</button>`}
+        ${guide && view.owned ? `<form class="studio-form" data-studio-form="generate-part"><input type="hidden" name="part" value="${part}">
+          ${this.connectionFields(view.mcpConfigured)}
+          <label>Design this component<textarea name="prompt" maxlength="1000" required></textarea></label><button type="submit" data-generate-submit="Generate component design">Generate component design</button></form>` : ''}
+        ${draft ? `<p>${e(draft.label)} · ${e(draft.variant)}</p><button data-studio-action="craft-part" data-target="${e(draft.id)}"${material < cost.materialCost ? ' disabled' : ''}>Craft this component</button>` : ''}</div></details>`;
+    }).join('');
+    return `<section class="studio-box"><h3>Vehicle workshop</h3>
+      <div class="studio-actions">${Object.entries(STUDIO_VEHICLE_RECIPES).map(([id, info]) => `<button data-studio-action="category" data-target="${id}" aria-pressed="${id === this.category}">${e(info.name)}</button>`).join('')}</div>
+      <p>${material} material units · ${components.length} crafted components</p><form class="studio-actions" data-studio-form="materials"><label>Material units<input type="number" name="quantity" min="1" max="20" value="1" required></label><button>Buy materials · ${districtDollars(STUDIO_MATERIAL_PRICE)} each</button></form>
+      ${slots}${view.owned ? `<form class="studio-form" data-studio-form="craft"><label>Vehicle name<input name="name" required maxlength="44"></label><div class="studio-form-grid">${STUDIO_CAR_RECIPE.map((part) => `<label>${e(recipe.parts[part].name)}<select name="${part}" required><option value="">Choose crafted component</option>${components.filter((item) => item.part === part && (item.category ?? 'car') === this.category).map((item) => `<option value="${e(item.id)}">${e(item.label)} · ${e(item.variant)}</option>`).join('')}</select></label>`).join('')}</div><button class="primary">Assemble ${e(recipe.name.toLowerCase())}</button></form>` : '<p>Occupy a house to generate designs, craft components and assemble vehicles.</p>'}</section>`;
+  }
+}

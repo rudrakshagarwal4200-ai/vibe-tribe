@@ -1,0 +1,107 @@
+.shuttle-dock,
+.shuttle-panel {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  color: #f1f5ec;
+  pointer-events: auto;
+}
+
+.shuttle-dock {
+  z-index: 55;
+  top: 50%;
+  width: min(196px, 43vw);
+  transform: translateY(-50%);
+  text-align: center;
+}
+
+.shuttle-dock[hidden],
+.shuttle-panel[hidden],
+body.air-world-camera .shuttle-dock {
+  display: none;
+}
+
+.shuttle-dock button,
+.shuttle-panel button,
+.shuttle-panel select {
+  min-height: 42px;
+  padding: 9px 13px;
+  border: 1px solid #9ca894;
+  border-radius: 8px;
+  background: #1d3532;
+  color: #f5f7ee;
+  font: inherit;
+  cursor: pointer;
+}
+
+.shuttle-dock button,
+.shuttle-panel select {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.shuttle-dock button {
+  border-color: #f8be72;
+  background: #142922eb;
+  box-shadow: 0 6px 26px #08191294;
+  font-weight: 700;
+}
+
+.shuttle-dock button:disabled,
+.shuttle-panel button:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.shuttle-dock p {
+  display: inline-block;
+  margin: 4px 0 0;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #142922d9;
+  color: #f8d6a6;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.shuttle-dock p:empty {
+  display: none;
+}
+
+.shuttle-panel {
+  z-index: 66;
+  top: 50%;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 36px));
+  padding: 18px;
+  transform: translateY(-50%);
+  border: 1px solid #788d7f;
+  border-radius: 13px;
+  background: #182c26f5;
+  box-shadow: 0 16px 48px #1020199e;
+}
+
+.shuttle-panel h2 {
+  margin: 0 0 14px;
+  font-size: 22px;
+}
+
+.shuttle-panel div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.shuttle-panel div button:last-child {
+  min-width: 86px;
+  border-color: #ffcd8b;
+  background: #ffcb86;
+  color: #162719;
+  font-weight: 700;
+}
+
+.shuttle-panel :focus-visible,
+.shuttle-dock :focus-visible {
+  outline: 2px solid #ffd89a;
+  outline-offset: 2px;
+}

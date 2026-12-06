@@ -13,7 +13,7 @@ const server = createServer(async (req, res) => {
     if (
       req.method !== 'POST' ||
       req.headers.origin !== `http://localhost:${port}` ||
-      !['openrp-launch.webm', 'social-card.png'].includes(name)
+      !['vibe-tribe-launch.webm', 'social-card.png'].includes(name)
     ) {
       res.writeHead(403);
       res.end();

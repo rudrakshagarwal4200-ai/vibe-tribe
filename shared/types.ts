@@ -7,7 +7,17 @@ export interface HitContract {
   expires: number;
   status: 'offered' | 'active' | 'refund' | 'payout';
 }
+import type { PhoneClientMessage, PhoneServerMessage } from './vibe-phone.ts';
+import type { StudioClientMessage, StudioServerMessage } from './vibe-studio.ts';
+import type { EconomyClientMessage, EconomyServerMessage } from './vibe-economy.ts';
+import type { ShuttleClientMessage, ShuttlePermit, ShuttleView } from './shuttle.ts';
+import type { ExpeditionClientMessage, ExpeditionView } from './expedition.ts';
+import type { TheaterClientMessage, TheaterServerMessage } from './theater.ts';
+import type { RoadVehicle } from './road-vehicle.ts';
+import type { DistrictClock } from './district-clock.ts';
 import type { Delta } from './replication.ts';
+import type { IslandClientMessage, IslandServerMessage } from './island-venues.ts';
+import type { TournamentCommand, TournamentView } from './tournament.ts';
 export type Vec3 = { x: number; y: number; z: number };
 export type Quat = { x: number; y: number; z: number; w: number };
 export type JobId =
@@ -53,9 +63,19 @@ export interface Input {
 }
 export interface Motion extends Vec3 {
   vy: number;
+  vx?: number;
+  vz?: number;
   grounded: boolean;
 }
+export const DISTRICT_EMOTES = ['wave', 'cheer', 'salute'] as const;
+export type DistrictEmote = (typeof DISTRICT_EMOTES)[number];
+
 export interface Player extends Motion {
+  wardrobe?: number;
+  arenaPose?: number;
+  vehicle?: RoadVehicle | null;
+  admin?: boolean;
+  emote?: { name: DistrictEmote; start: number; end: number } | null;
   id: string;
   name: string;
   job: JobId;
@@ -95,6 +115,10 @@ export interface Door {
   rotation: number;
   price: number;
   owner: string | null;
+  ownerName?: string;
+  renter?: string | null;
+  rentedUntil?: number;
+  accessRequests?: string[];
   coowners: string[];
   locked: boolean;
   open: boolean;
@@ -138,6 +162,9 @@ export interface Vote {
 }
 export interface Snapshot {
   type: 'state';
+  expedition?: ExpeditionView;
+  shuttles?: ShuttleView[];
+  launchPads?: ShuttlePermit[];
   time: number;
   players: Player[];
   doors: Door[];
@@ -146,6 +173,7 @@ export interface Snapshot {
   lockdown: boolean;
   vote: Vote | null;
   nextSalary: number;
+  districtClock?: DistrictClock;
 }
 export interface WeaponInspection {
   type: 'weapon-inspection';
@@ -161,7 +189,22 @@ export interface WeaponInspection {
     issued: boolean;
   }[];
 }
+export interface HouseRequestView {
+  house: string;
+  houseName: string;
+  resident: string;
+  residentName: string;
+}
+
 export type GameEvent =
+  | IslandServerMessage
+  | TournamentView
+  | TheaterServerMessage
+  | StudioServerMessage
+  | EconomyServerMessage
+  | PhoneServerMessage
+  | { type: 'town-dialog'; name: string; role: string; text: string; reward: number }
+  | { type: 'house-requests'; requests: HouseRequestView[] }
   | {
       type: 'contract-state';
       entries: (HitContract & { customerName: string; hitmanName: string; targetName: string })[];
@@ -192,6 +235,14 @@ export type GameEvent =
   | { type: 'sound'; sound: 'cash' | 'door' | 'arrest' | 'heal' | 'break'; position: Vec3 }
   | { type: 'progress'; label: string; end: number };
 export type ClientMessage =
+  | IslandClientMessage
+  | TournamentCommand
+  | ExpeditionClientMessage
+  | TheaterClientMessage
+  | StudioClientMessage
+  | EconomyClientMessage
+  | PhoneClientMessage
+  | ShuttleClientMessage
   | { type: 'join'; name: string; token?: string; password?: string; account?: boolean }
   | { type: 'input'; input: Input }
   | { type: 'chat'; text: string }
@@ -210,6 +261,8 @@ export type ServerMessage =
       protocol: number;
       voiceTicket: string;
       username?: string;
+      admin?: true;
+      phoneNumber?: string;
     }
   | { type: 'pong'; time: number };
 export interface Box {

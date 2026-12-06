@@ -39,18 +39,24 @@ export async function handleHttp(
     url: new URL(request.url).pathname + new URL(request.url).search,
     headers: Object.fromEntries(request.headers),
     setTimeout: (ms, callback) => {
+      clearTimeout(timer);
       timer = setTimeout(callback, ms);
     },
     destroy: () => {
       res.destroyed = true;
-      void reader?.cancel();
+      void reader?.cancel().catch(() => {});
     },
     async *[Symbol.asyncIterator]() {
-      if (!reader) return;
-      while (true) {
-        const part = await reader.read();
-        if (part.done) return;
-        yield part.value;
+      try {
+        if (!reader) return;
+        while (true) {
+          const part = await reader.read();
+          if (res.destroyed) throw new Error('Request timed out');
+          if (part.done) return;
+          yield part.value;
+        }
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

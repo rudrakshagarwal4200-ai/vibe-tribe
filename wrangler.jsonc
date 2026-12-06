@@ -8,7 +8,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html", "/ws", "/voice", "/health", "/api/*"],
+    "run_worker_first": ["/", "/index.html", "/ws", "/voice", "/health", "/api/*", "/vibe-tribe-room-template.pdf"],
   },
   "observability": { "enabled": true, "traces": { "enabled": true } },
   "durable_objects": { "bindings": [{ "name": "WORLD", "class_name": "World" }] },
@@ -18,7 +18,8 @@
     { "pattern": "www.openrp.dev", "custom_domain": true },
   ],
   "vars": {
-    "SERVER_NAME": "OpenRP | Union District",
+    "SERVER_NAME": "Vibe Tribe",
+    "VIBE_TRIBE": "1",
     "STARTING_MONEY": "1500",
     "SALARY_SECONDS": "60",
     "JAIL_SECONDS": "60",

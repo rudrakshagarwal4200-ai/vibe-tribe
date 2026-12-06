@@ -1,6 +1,7 @@
 import type { Game } from './game.ts';
 import { randomToken } from './security.ts';
-import { validVoiceFrame, identifyVoiceFrame, inVoiceRange } from '../shared/voice.ts';
+import { validVoiceFrame, identifyVoiceFrame, inVoiceRange, VOICE_FRAME_BYTES } from '../shared/voice.ts';
+import { phoneVoiceTag, tagPhoneVoiceFrame } from '../shared/vibe-phone.ts';
 export interface VoiceSocket {
   readyState: number;
   send(data: string | Uint8Array): void;
@@ -43,7 +44,7 @@ export class VoiceRelay {
     return value;
   }
 
-  constructor(private game: Game) {}
+  constructor(private game: Pick<Game, 'players' | 'phone'> & Partial<Pick<Game, 'islands'>>) {}
   private end(ws: VoiceSocket, code: number, reason: string) {
     clearTimeout(this.sessions.get(ws)?.timeout);
     this.sessions.delete(ws);
@@ -109,7 +110,9 @@ export class VoiceRelay {
         return;
       }
       if (binary) {
-        if (!session.id || !validVoiceFrame(bytes)) {
+        const payload = bytes.subarray(0, VOICE_FRAME_BYTES);
+        const callId = phoneVoiceTag(bytes, VOICE_FRAME_BYTES);
+        if (!session.id || !validVoiceFrame(payload) || (bytes.byteLength !== VOICE_FRAME_BYTES && !callId)) {
           this.end(ws, 1008, 'Invalid voice frame');
           return;
         }
@@ -129,9 +132,12 @@ export class VoiceRelay {
         session.sequence = sequence;
         const speaker = this.game.players.get(session.id);
         if (!speaker || speaker.deadUntil || !session.transmitting || !session.listening) return;
-        // Recipient eligibility is decided here, using authoritative positions, on every frame.
-        // Clients cannot request a distant player or provide a forged sender identity.
-        const packet = identifyVoiceFrame(session.id, bytes);
+        const call = this.game.phone.voiceRoute(session.id);
+        const group = this.game.islands?.groupFor(session.id);
+        // Match the capture-time call ID against current server routing, including when a call just ended.
+        if (callId !== call?.id) return;
+        const identified = identifyVoiceFrame(session.id, payload);
+        const packet = call ? tagPhoneVoiceFrame(identified, call.id) : identified;
         this.framesIn++;
         for (const [peer, listener] of this.sessions) {
           if (
@@ -143,7 +149,12 @@ export class VoiceRelay {
           )
             continue;
           const player = this.game.players.get(listener.id);
-          if (player && !player.deadUntil && inVoiceRange(speaker, player)) {
+          const listenerGroup = this.game.islands?.groupFor(listener.id);
+          const reachable = call
+            ? listener.id === call.peerId
+            : player && !this.game.phone.voiceRoute(listener.id) &&
+              (group ? group === listenerGroup : !listenerGroup && inVoiceRange(speaker, player));
+          if (reachable && player && !player.deadUntil) {
             // No bufferedAmount on Workers. Bound aggregate delivery per listener and
             // drop live audio rather than enqueue an unbounded fan-in from speakers.
             listener.outbound = Math.min(512_000, listener.outbound + (now - listener.outboundAt) * 256);

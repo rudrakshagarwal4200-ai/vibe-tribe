@@ -13,3 +13,4 @@ media-exports/
 .dev.vars.*
 !.dev.vars.example
 .wrangler/
+/server/.generated/

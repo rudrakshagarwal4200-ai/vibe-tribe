@@ -1,0 +1,191 @@
+.air-travel-aerial,
+.road-vehicle-hint {
+  position: fixed;
+  color: #eef5ee;
+  font-family: inherit;
+}
+
+.road-vehicle-hint[hidden] {
+  display: none !important;
+}
+.air-travel-aerial-header p {
+  margin: 0.35rem 0 0;
+  color: #d5dac8;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.air-travel-aerial-header h2 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.03;
+}
+
+.air-travel-aerial button,
+.road-vehicle-hint {
+  box-sizing: border-box;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid #728a79;
+  border-radius: 7px;
+  background: #304a3d;
+  color: #f5f8ee;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.1;
+  text-align: left;
+  cursor: pointer;
+}
+
+.air-travel-aerial button:hover {
+  background: #405e4d;
+}
+
+.air-travel-aerial button:focus-visible {
+  outline: 2px solid #ffd393;
+  outline-offset: 2px;
+}
+
+.road-vehicle-hint {
+  z-index: 42;
+  left: 50%;
+  bottom: 15%;
+  transform: translateX(-50%);
+  background: #152a22ec;
+  box-shadow: 0 4px 14px #0005;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.air-travel-aerial {
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.air-travel-aerial::backdrop {
+  background: transparent;
+}
+
+.air-travel-aerial.orbiting {
+  cursor: grabbing;
+}
+
+.air-travel-aerial-header {
+  position: absolute;
+  z-index: 1;
+  top: clamp(0.75rem, 2vw, 1.5rem);
+  right: clamp(0.75rem, 2vw, 1.5rem);
+  left: clamp(0.75rem, 2vw, 1.5rem);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.air-travel-aerial-header > div {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #809384;
+  border-radius: 0.65rem;
+  background: #1a3026ec;
+  box-shadow: 0 12px 32px #07140c60;
+}
+
+.air-travel-aerial-header button {
+  min-height: 44px;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.air-travel-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+#map-drone-view {
+  display: none;
+}
+
+#overlay[data-page='map'] #map-drone-view:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-inline-start: auto;
+  padding: 0.45rem 0.65rem;
+  white-space: nowrap;
+}
+
+#overlay[data-page='map'] #map-drone-view:not([hidden]) + #close-menu {
+  margin-inline-start: 0;
+}
+
+.air-travel-labels span {
+  position: absolute;
+  width: max-content;
+  padding: 4px 8px;
+  border: 1px solid #c5cdb1;
+  border-radius: 5px;
+  background: #1a3026e8;
+  box-shadow: 0 4px 10px #07180b75;
+  color: #f4f8ed;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+body.air-world-camera #hud,
+body.air-world-camera .hud-feed,
+body.air-world-camera #crosshair,
+body.air-world-camera #target {
+  visibility: hidden;
+}
+
+@media (min-width: 701px) and (max-width: 830px) {
+  .hud-bottom:has(#hud-drone-view:not([hidden])) {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .hud-bottom .quick-keys {
+    position: static;
+    translate: none;
+    align-self: center;
+  }
+}
+
+@media (max-width: 700px) {
+  .quick-keys {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 550px) {
+  .air-travel-aerial-header h2 {
+    font-size: 1.1rem;
+  }
+  .air-travel-labels span {
+    max-width: 27vw;
+    padding: 4px 5px;
+    font-size: 10px;
+    text-align: center;
+    white-space: normal;
+  }
+}

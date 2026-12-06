@@ -1,8 +1,10 @@
 import type { Profile, SavedWorld } from './game.ts';
 import { EVIDENCE_CAPACITY, JOBS, MAX_ENTITIES, POCKET_CAPACITY, PROPS, WEAPONS } from '../shared/catalog.ts';
-import { MAP_BOUND } from '../shared/map.ts';
+import { WORLD_EXTENT } from '../shared/sky-district.ts';
 import { validContractState } from './contracts.ts';
 import { validAccount } from './accounts.ts';
+import { validStudioSave } from './studio-data.ts';
+import { validEconomySave } from './vibe-economy.ts';
 
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -15,8 +17,8 @@ const text = (value: unknown, max: number): value is string =>
 const id = (value: unknown): value is string => text(value, 80) && value.length > 0;
 const unique = (values: unknown[]) => new Set(values).size === values.length;
 const position = (value: Record<string, unknown>) =>
-  number(value.x, -MAP_BOUND - 2, MAP_BOUND + 2) &&
-  number(value.z, -MAP_BOUND - 2, MAP_BOUND + 2) &&
+  number(value.x, -WORLD_EXTENT, WORLD_EXTENT) &&
+  number(value.z, -WORLD_EXTENT, WORLD_EXTENT) &&
   number(value.y, -10, 90);
 const quaternion = (value: unknown) =>
   object(value) &&
@@ -182,6 +184,15 @@ export function validateWorld(value: unknown): asserts value is SavedWorld {
     typeof value.lockdown !== 'boolean'
   )
     throw new Error('Invalid or unsupported world save.');
+  if (
+    value.districtClock !== undefined &&
+    (!object(value.districtClock) ||
+      !number(value.districtClock.dawn, -1e15, 1e15) ||
+      (value.districtClock.previousDawn !== undefined &&
+        !number(value.districtClock.previousDawn, -1e15, 1e15)) ||
+      (value.districtClock.changedAt !== undefined && !number(value.districtClock.changedAt, 0, 1e15)))
+  )
+    throw new Error('Invalid district clock.');
   const owners = new Set(value.profiles.map((p) => p.id));
   if (value.contracts !== undefined && !validContractState(value.contracts, owners, value.savedAt as number))
     throw new Error('Invalid saved contracts.');
@@ -231,6 +242,11 @@ export function validateWorld(value: unknown): asserts value is SavedWorld {
       !Array.isArray(d.coowners) ||
       !d.coowners.every((owner) => owners.has(owner)) ||
       !unique(d.coowners) ||
+      (d.accessRequests !== undefined &&
+        (!Array.isArray(d.accessRequests) ||
+          d.accessRequests.length > 24 ||
+          !d.accessRequests.every((resident) => owners.has(resident)) ||
+          !unique(d.accessRequests))) ||
       typeof d.locked !== 'boolean' ||
       typeof d.open !== 'boolean'
     )
@@ -244,6 +260,10 @@ export function validateWorld(value: unknown): asserts value is SavedWorld {
   ];
   if (!unique(objectIds) || !unique(value.doors.map((d) => d.id)))
     throw new Error('Duplicate object IDs in world save.');
+  if (value.studio !== undefined && !validStudioSave(value.studio, owners, value.doors as SavedWorld['doors']))
+    throw new Error('Invalid saved studio state.');
+  if (value.economy !== undefined && !validEconomySave(value.economy, value.profiles))
+    throw new Error('Invalid saved district economy.');
 }
 
 /** Shared checkpoint codec for SQL storage and portable backup files. */

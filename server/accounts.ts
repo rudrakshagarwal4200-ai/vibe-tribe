@@ -1,3 +1,5 @@
+import { ACCOUNT_PASSWORD_MIN } from '../shared/catalog.ts';
+import { ACCOUNT_USERNAME_MAX, ACCOUNT_USERNAME_MIN, normalizeAccountUsername } from '../shared/account-name.ts';
 import { randomToken } from './security.ts';
 import { createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import type { HttpRequest as IncomingMessage, HttpResponse as ServerResponse } from './http.ts';
@@ -7,7 +9,6 @@ export interface Account {
   username: string;
   passwordHash: string;
 }
-const USERNAME = /^[a-z0-9][a-z0-9_.-]{2,23}$/;
 const PASSWORD_HASH = /^scrypt\$32768\$8\$3\$[a-f0-9]{32}\$[a-f0-9]{64}$/;
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 export function validAccount(value: unknown): value is Account {
@@ -15,7 +16,7 @@ export function validAccount(value: unknown): value is Account {
   const a = value as Account;
   return (
     typeof a.username === 'string' &&
-    USERNAME.test(a.username) &&
+    normalizeAccountUsername(a.username) === a.username &&
     typeof a.passwordHash === 'string' &&
     PASSWORD_HASH.test(a.passwordHash)
   );
@@ -46,8 +47,11 @@ class AccountError extends Error {
   }
 }
 function checkedPassword(value: unknown): string {
-  if (typeof value !== 'string' || value.length < 15 || value.length > 128)
-    throw new AccountError(400, 'Use a password or passphrase with 15 to 128 characters.');
+  if (typeof value !== 'string' || value.length < ACCOUNT_PASSWORD_MIN || value.length > 128)
+    throw new AccountError(
+      400,
+      'Use a password or passphrase with ' + ACCOUNT_PASSWORD_MIN + ' to 128 characters.',
+    );
   return value;
 }
 
@@ -105,11 +109,11 @@ export class Accounts {
       }
       if (input.action !== 'register' && input.action !== 'login')
         throw new AccountError(400, 'Choose sign in or create account.');
-      const username = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
-      if (!USERNAME.test(username))
+      const username = normalizeAccountUsername(input.username);
+      if (!username)
         throw new AccountError(
           400,
-          'Use 3 to 24 letters, numbers, dots, underscores or hyphens for your username.',
+          `Use ${ACCOUNT_USERNAME_MIN} to ${ACCOUNT_USERNAME_MAX} characters. Start with a letter or number. Spaces, dots, underscores and hyphens are allowed.`,
         );
       const password = checkedPassword(input.password);
       this.limit(`user:${username}`, 10);
@@ -176,9 +180,12 @@ export class Accounts {
     profile.tokenHash = tokenHash(token);
     if (account) profile.account = account;
     this.game.profiles.set(profile.tokenHash, profile);
+    let rollbackGrant: (() => void) | undefined;
     try {
+      if (account && !previousAccount) rollbackGrant = this.game.economy.prepareRegistrationGrant(profile);
       this.checkpoint();
     } catch (error) {
+      rollbackGrant?.();
       this.game.profiles.delete(profile.tokenHash);
       profile.tokenHash = previousHash;
       profile.account = previousAccount;

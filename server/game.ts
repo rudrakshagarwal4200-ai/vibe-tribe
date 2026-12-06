@@ -1,3 +1,16 @@
+import { PhoneDirectory } from './vibe-phone.ts';
+import { ShuttleFleet } from './shuttle.ts';
+import { Expedition } from './expedition.ts';
+import { TheaterRoom } from './theater.ts';
+import { insideTheater } from '../shared/theater.ts';
+import { boardVehicle, exitVehicle } from './road-vehicle.ts';
+import { driveVehicle, roadVehicleKind, type RoadVehicleKind } from '../shared/road-vehicle.ts';
+import { talkToTownNpc, type TownQuestProgress } from './town-quests.ts';
+import { VibeStudio } from './vibe-studio.ts';
+import { VibeEconomy, type EconomySave } from './vibe-economy.ts';
+import type { StudioSave } from './studio-data.ts';
+import { DAYLIGHT_MS, moveDistrictClock, type DistrictClock } from '../shared/district-clock.ts';
+import { DISTRICT_EMOTES, type DistrictEmote } from '../shared/types.ts';
 import { randomToken } from './security.ts';
 import * as CANNON from 'cannon-es';
 import { createHash } from 'node:crypto';
@@ -19,8 +32,29 @@ import {
   EVIDENCE_CAPACITY,
   entitySize,
 } from '../shared/catalog.ts';
-import { BLOCKS, INITIAL_DOORS, JAIL, MAP_BOUND, SPAWNS, doorBox } from '../shared/map.ts';
+import {
+  BLOCKS,
+  VIBE_BLOCKS,
+  BUILDINGS,
+  INITIAL_DOORS,
+  JAIL,
+  LEGACY_BOUNDARY_BLOCKS,
+  LEGACY_CELL_BLOCKS,
+  LEGACY_CELL_DOOR,
+  MAP_BOUND,
+  SOUTHWATCH_CELL_BLOCKS,
+  SPAWNS,
+  buildingDisplayName,
+  canEnterHouse,
+  doorBox,
+  houseContains,
+  houseEntryBarriers,
+  houseFor,
+  isVibeDoor,
+  onHouseRing,
+} from '../shared/map.ts';
 import { direction, distance, eyes, idleInput, movePlayer, overlaps, rayBox } from '../shared/movement.ts';
+import { WORLD_EXTENT, WORLD_FLOORS, worldDeckContains } from '../shared/sky-district.ts';
 import type { Activity, ChatRecord } from './observability.ts';
 import type { Account } from './accounts.ts';
 import type {
@@ -42,6 +76,9 @@ import type {
 } from '../shared/types.ts';
 
 import { ContractBook, type ContractState } from './contracts.ts';
+import { IslandVenues } from './island-venues.ts';
+import { Tournament } from './tournament.ts';
+import { ACCOUNT_USERNAME_MAX } from '../shared/account-name.ts';
 
 export interface Profile {
   id: string;
@@ -49,18 +86,34 @@ export interface Profile {
   money: number;
   tokenHash: string;
   account?: Account;
+  townQuests?: TownQuestProgress;
   character?: SavedCharacter;
 }
 export type SavedCharacter = Omit<
   Player,
-  'id' | 'name' | 'money' | 'holding' | 'ping' | 'reloadUntil' | 'seq' | 'vy' | 'grounded'
+  | 'id'
+  | 'name'
+  | 'money'
+  | 'holding'
+  | 'ping'
+  | 'reloadUntil'
+  | 'seq'
+  | 'vy'
+  | 'vx'
+  | 'vz'
+  | 'admin'
+  | 'emote'
+  | 'grounded'
 > & { lastJob: number; votesAt: number; jobBans?: Partial<Record<JobId, number>> };
 export interface SavedWorld {
   contracts?: ContractState;
+  districtClock?: DistrictClock;
+  studio?: StudioSave;
+  economy?: EconomySave;
   version: 1;
   savedAt: number;
   profiles: Profile[];
-  doors: Pick<Door, 'id' | 'name' | 'owner' | 'coowners' | 'locked' | 'open'>[];
+  doors: Pick<Door, 'id' | 'name' | 'owner' | 'coowners' | 'locked' | 'open' | 'accessRequests'>[];
   entities: Entity[];
   laws: string[];
   lockdown: boolean;
@@ -69,6 +122,10 @@ export interface GameOptions {
   startingMoney: number;
   salarySeconds: number;
   jailSeconds: number;
+  vibeTribe?: boolean;
+  adminProfileId?: string;
+  requireSellerPass?: boolean;
+  studioMcpEndpoints?: string;
   profiles?: Profile[];
   world?: SavedWorld;
   now?: () => number;
@@ -77,6 +134,8 @@ type Runtime = {
   input: Input;
   lastInput: number;
   lastAction: number;
+  lastStudioAction?: number;
+  lastEconomyAction?: number;
   lastShot: number;
   lastChat: number;
   radioChannel: number | null;
@@ -111,6 +170,10 @@ export class Game {
   bodies = new Map<string, CANNON.Body>();
   doorBodies = new Map<string, CANNON.Body>();
   doors: Door[] = structuredClone(INITIAL_DOORS);
+  private readonly baseBlocks: Box[];
+  private worldBlocks: Box[];
+  private readonly activeDoors: Door[];
+  private studioBodies: CANNON.Body[] = [];
   laws = [
     'Do not attack other citizens without a roleplay reason.',
     'Money printers are illegal.',
@@ -121,6 +184,7 @@ export class Game {
   physics = new CANNON.World({ gravity: new CANNON.Vec3(0, -15.5, 0), allowSleep: true });
   onEvent: (event: GameEvent, recipient?: string) => void = () => {};
   onChat: (message: ChatRecord) => void = () => {};
+  onHouseClaim: () => void = () => {};
   onActivity: (activity: Activity) => void = () => {};
   now: () => number;
   nextSalary: number;
@@ -128,9 +192,39 @@ export class Game {
   nextHunger: number;
   options: GameOptions;
   contracts: ContractBook;
+  districtClock: DistrictClock;
+  readonly phone: PhoneDirectory;
+  readonly studio: VibeStudio;
+  readonly islands = new IslandVenues(this);
+  readonly tournament = new Tournament(this);
+  readonly economy: VibeEconomy;
+  private readonly shuttles = new ShuttleFleet();
+  private readonly expedition: Expedition;
+  private readonly theater = new TheaterRoom({
+    canWatch: (id) => {
+      const player = this.players.get(id);
+      return !!player && !player.deadUntil && !player.arrestedUntil && insideTheater(player);
+    },
+    canHost: (id) => !!this.players.get(id)?.admin,
+    send: (id, message) => this.onEvent(message, id),
+    now: () => this.now(),
+  });
   constructor(options: Partial<GameOptions> = {}) {
     this.options = { startingMoney: 1500, salarySeconds: 60, jailSeconds: 60, ...options };
+    this.baseBlocks = this.options.vibeTribe
+      ? VIBE_BLOCKS
+      : [...BLOCKS.filter((box) => !SOUTHWATCH_CELL_BLOCKS.includes(box)), ...LEGACY_CELL_BLOCKS, ...LEGACY_BOUNDARY_BLOCKS];
+    this.worldBlocks = this.baseBlocks;
+    this.activeDoors = this.options.vibeTribe ? this.doors.filter(isVibeDoor) : this.doors;
+    if (!this.options.vibeTribe) Object.assign(this.doors.find((door) => door.id === LEGACY_CELL_DOOR.id)!, structuredClone(LEGACY_CELL_DOOR));
     this.now = options.now ?? Date.now;
+    this.expedition = new Expedition(this.now());
+    this.phone = new PhoneDirectory(
+      (id) => this.players.get(id),
+      (id, message) => this.onEvent(message, id),
+      this.now,
+    );
+    this.districtClock = options.world?.districtClock ?? { dawn: this.now() - DAYLIGHT_MS * 1.5 };
     this.nextSalary = this.now() + this.options.salarySeconds * 1000;
     this.nextProduction = this.now() + 30_000;
     this.nextHunger = this.now() + 10_000;
@@ -195,26 +289,40 @@ export class Game {
         this.notice(c.hitman, `Contract closed: ${target}. The customer received a $${c.price} refund.`);
       }
     };
+    if (this.options.vibeTribe) {
+      for (const door of this.doors) if (houseFor(door.id)) door.public = false;
+    }
     if (options.world?.contracts) this.contracts.restore(options.world.contracts);
     this.physics.broadphase = new CANNON.SAPBroadphase(this.physics);
     this.physics.defaultContactMaterial.friction = 0.55;
     this.physics.defaultContactMaterial.restitution = 0.05;
-    this.addStatic({ x: 0, y: -0.5, z: 0, w: MAP_BOUND * 2 + 2, h: 1, d: MAP_BOUND * 2 + 2 });
-    for (const b of BLOCKS) this.addStatic(b);
-    for (const d of this.doors) this.doorBodies.set(d.id, this.addStatic(doorBox(d)));
+    if (this.options.vibeTribe) for (const floor of WORLD_FLOORS) this.addStatic(floor);
+    else this.addStatic({ x: 0, y: -0.5, z: 0, w: MAP_BOUND * 2 + 2, h: 1, d: MAP_BOUND * 2 + 2 });
+    for (const b of this.worldBlocks) this.addStatic(b);
+    for (const d of this.activeDoors) this.doorBodies.set(d.id, this.addStatic(doorBox(d)));
     if (options.world) {
       for (const saved of options.world.doors) {
         const door = this.doors.find((d) => d.id === saved.id);
         if (door) {
-          const { name, owner, coowners, locked, open } = saved;
-          Object.assign(door, { name, owner, coowners: [...coowners], locked, open });
-          this.doorBodies.get(door.id)!.collisionResponse = !door.open;
+          const { name, owner, coowners, locked, open, accessRequests } = saved;
+          Object.assign(door, {
+            name,
+            owner,
+            coowners: [...coowners],
+            locked,
+            open,
+            accessRequests: accessRequests?.slice(),
+          });
+          const body = this.doorBodies.get(door.id);
+          if (body) body.collisionResponse = !door.open;
         }
       }
       for (const saved of options.world.entities) this.addEntity({ ...structuredClone(saved), heldBy: null });
       this.laws = [...options.world.laws];
       this.lockdown = options.world.lockdown;
     }
+    this.economy = new VibeEconomy(this, options.world?.economy);
+    this.studio = new VibeStudio(this, options.world?.studio);
   }
   contractName(id: string): string {
     return (
@@ -222,6 +330,11 @@ export class Game {
       [...this.profiles.values()].find((p) => p.id === id)?.name ??
       'Offline resident'
     );
+  }
+  setStudioLayout(boxes: Box[]): void {
+    for (const body of this.studioBodies) this.physics.removeBody(body);
+    this.studioBodies = boxes.map((box) => this.addStatic(box));
+    this.worldBlocks = [...this.baseBlocks, ...boxes];
   }
   addStatic(b: Box): CANNON.Body {
     const body = new CANNON.Body({
@@ -244,9 +357,12 @@ export class Game {
       money: this.options.startingMoney,
       tokenHash: hash(issued),
     };
-    let displayName = cleanText(name, 24) || saved?.name || `Citizen ${this.players.size + 1}`;
-    if ([...this.players.values()].some((p) => p.name.toLowerCase() === displayName.toLowerCase()))
-      displayName = `${displayName.slice(0, 19)} #${this.players.size + 1}`;
+    const nameLimit = profile.account ? ACCOUNT_USERNAME_MAX : 24;
+    let displayName = cleanText(profile.account ? profile.name : name, nameLimit) || saved?.name || `Citizen ${this.players.size + 1}`;
+    if ([...this.players.values()].some((p) => p.name.toLowerCase() === displayName.toLowerCase())) {
+      const suffix = ` #${this.players.size + 1}`;
+      displayName = displayName.slice(0, nameLimit - suffix.length) + suffix;
+    }
     profile.name = displayName;
     this.profiles.set(profile.tokenHash, profile);
     const spawn = SPAWNS[this.players.size % SPAWNS.length];
@@ -280,7 +396,16 @@ export class Game {
       ping: 0,
       license: false,
     };
-    if (profile.character) {
+    if (this.options.vibeTribe) {
+      player.vx = player.vz = 0;
+      if (profile.account && profile.id === this.options.adminProfileId) player.admin = true;
+      player.weapons = ['keys'];
+      const previous = profile.character;
+      if (previous && !previous.deadUntil && !previous.arrestedUntil) {
+        const { x, y, z, yaw, pitch, crouch } = previous;
+        Object.assign(player, { x, y, z, yaw, pitch, crouch });
+      }
+    } else if (profile.character) {
       const {
         lastJob: _lastJob,
         votesAt: _votesAt,
@@ -319,23 +444,34 @@ export class Game {
       if (player.arrestedUntil <= this.now()) this.free(player);
       else Object.assign(player, JAIL);
     } else if (
-      [...BLOCKS, ...this.doors.filter((d) => !d.open).map(doorBox), ...this.solidEntities()].some((b) =>
+      (this.options.vibeTribe && !worldDeckContains(player.x, player.z, 0.4)) ||
+      [...this.worldBlocks, ...this.activeDoors.filter((d) => !d.open).map(doorBox), ...this.solidEntities()].some((b) =>
         overlaps(player, b, player.crouch ? 1.15 : 1.78),
       )
     ) {
       // A map update or another resident may have blocked the saved position.
       Object.assign(player, spawn);
     }
+    if (this.options.vibeTribe) {
+      this.notice(player.id, 'Welcome to Vibe Tribe. Press M for the district atlas.');
+      return { player, token: issued, returning: !!saved };
+    }
     this.system(`${player.name} arrived in Union District.`);
     this.notice(player.id, 'Welcome to the district. F4 for jobs and shops · Q to build · F1 for help.');
     return { player, token: issued, returning: !!saved };
   }
   disconnect(id: string, cleanup = false): void {
+    this.islands.disconnect(id);
+    this.tournament.leave(id);
+    this.phone.disconnect(id);
+    this.theater.disconnect(id);
     this.contracts.unavailable(id);
     this.cancelConfiscations(id);
     const p = this.players.get(id);
     if (!p) return;
     this.saveProfile(p);
+    this.shuttles.disconnect(id);
+    this.expedition.disconnect(id, this.now());
     this.release(p);
     if (cleanup) this.cleanupOwner(id);
     if (p.job === 'mayor') this.lockdown = false;
@@ -351,10 +487,13 @@ export class Game {
         d.owner = null;
         d.locked = false;
         d.coowners = [];
+        d.accessRequests = [];
         d.name = INITIAL_DOORS.find((v) => v.id === d.id)!.name;
+        this.studio.releaseHouse(d.id);
         removed.properties++;
       }
       d.coowners = d.coowners.filter((v) => v !== id);
+      if (d.accessRequests) d.accessRequests = d.accessRequests.filter((v) => v !== id);
     }
     for (const e of [...this.entities.values()])
       if (e.owner === id) {
@@ -368,6 +507,12 @@ export class Game {
       if (v.id === p.id) {
         v.money = p.money;
         v.name = p.name;
+        const { x, y, z } = this.expedition.safePosition(p.id) ?? this.shuttles.safePosition(p.id) ?? p;
+        if (this.options.vibeTribe && v.character) {
+          const { yaw, pitch, crouch } = p;
+          Object.assign(v.character, { x, y, z, yaw, pitch, crouch });
+          break;
+        }
         const {
           id: _id,
           name: _name,
@@ -377,12 +522,19 @@ export class Game {
           reloadUntil: _reload,
           seq: _seq,
           vy: _vy,
+          vx: _vx,
+          vz: _vz,
           grounded: _grounded,
+          admin: _admin,
+          emote: _emote,
           ...character
         } = p;
         const runtime = this.runtime.get(p.id)!;
         v.character = {
           ...structuredClone(character),
+          x,
+          y,
+          z,
           lastJob: Math.max(0, runtime.lastJob),
           votesAt: Math.max(0, runtime.votesAt),
           jobBans: { ...runtime.jobBans },
@@ -400,13 +552,17 @@ export class Game {
       savedAt: this.now(),
       profiles: this.exportProfiles(),
       contracts: this.contracts.export(),
-      doors: this.doors.map(({ id, name, owner, coowners, locked, open }) => ({
+      ...(this.options.vibeTribe ? { districtClock: this.districtClock } : {}),
+      ...(this.options.vibeTribe || this.options.world?.studio ? { studio: this.studio.export() } : {}),
+      ...(this.options.vibeTribe || this.options.world?.economy ? { economy: this.economy.export() } : {}),
+      doors: this.doors.map(({ id, name, owner, coowners, locked, open, accessRequests }) => ({
         id,
         name,
         owner,
         coowners,
         locked,
         open,
+        ...(accessRequests === undefined ? {} : { accessRequests }),
       })),
       entities: [...this.entities.values()].map((e) => {
         // A rotation action can change the body between simulation ticks.
@@ -434,6 +590,7 @@ export class Game {
     this.onEvent({ type: 'sound', sound, position: { x: position.x, y: position.y, z: position.z } });
   }
   solidEntities(): Box[] {
+    if (this.options.vibeTribe) return [];
     return [...this.entities.values()]
       .filter((e) => !(e.fading && e.fadeUntil > this.now()))
       .map((e) => this.entityBox(e));
@@ -464,13 +621,13 @@ export class Game {
       const t = rayBox(origin, dir, box, result.t);
       if (t !== null && t < result.t) result = { kind, id, t, point: origin };
     };
-    for (const b of BLOCKS) check(b, 'world');
+    for (const b of this.worldBlocks) check(b, 'world');
     if (dir.y < 0) {
       const t = -origin.y / dir.y;
       if (t >= 0 && t < result.t) result = { kind: 'world', t, point: origin };
     }
-    for (const d of this.doors) if (!d.open && d.id !== skipDoor) check(doorBox(d), 'door', d.id);
-    for (const e of this.entities.values())
+    for (const d of this.activeDoors) if (!d.open && d.id !== skipDoor) check(doorBox(d), 'door', d.id);
+    for (const e of this.options.vibeTribe ? [] : this.entities.values())
       if (e.id !== skipEntity && !(e.fading && e.fadeUntil > this.now()))
         check(this.entityBox(e), 'entity', e.id);
     for (const p of this.players.values())
@@ -502,6 +659,48 @@ export class Game {
     const p = this.players.get(id),
       r = this.runtime.get(id);
     if (!p || !r) return;
+    if (msg.type === 'tournament') {
+      if (this.options.vibeTribe && !this.expedition.aboard(id) && !this.shuttles.aboard(id)) this.tournament.handle(p, msg);
+      return;
+    }
+    if (this.tournament.fighting(id) && msg.type !== 'chat') {
+      if (msg.type === 'input' && Number.isSafeInteger(msg.input?.seq) && msg.input.seq > r.input.seq)
+        r.input = { ...idleInput(), seq: msg.input.seq, yaw: p.yaw, pitch: p.pitch };
+      return;
+    }
+    if (msg.type === 'island') {
+      if (this.options.vibeTribe) this.islands.handle(p, msg);
+      return;
+    }
+    if (msg.type === 'theater') {
+      if (this.options.vibeTribe) this.theater.handle(id, msg);
+      return;
+    }
+    if (msg.type === 'economy') {
+      if (!this.options.vibeTribe) return;
+      const now = this.now();
+      if (r.lastEconomyAction !== undefined && now - r.lastEconomyAction < 120) return;
+      r.lastEconomyAction = now;
+      this.economy.handle(p, msg);
+      return;
+    }
+    if (msg.type === 'studio') {
+      if (!this.options.vibeTribe || p.deadUntil) return;
+      const now = this.now();
+      if (r.lastStudioAction !== undefined && now - r.lastStudioAction < 180) return;
+      r.lastStudioAction = now;
+      this.studio.handle(p, msg);
+      return;
+    }
+    if (
+      msg.type === 'phone-dial' ||
+      msg.type === 'phone-answer' ||
+      msg.type === 'phone-decline' ||
+      msg.type === 'phone-hangup'
+    ) {
+      if (this.options.vibeTribe) this.phone.handle(id, msg);
+      return;
+    }
     if (msg.type === 'input') {
       const i = msg.input;
       if (
@@ -530,15 +729,80 @@ export class Game {
       this.chat(p, msg.text);
       return;
     }
+    if (msg.type === 'expedition') {
+      if (!this.options.vibeTribe || this.shuttles.aboard(id)) return;
+      const isAdmin = Boolean(id === this.options.adminProfileId && [...this.profiles.values()].some((profile) => profile.id === id && profile.account));
+      const now = this.now();
+      // Pilot input is updated by the same socket rate limit as ordinary movement.
+      if (msg.action === 'steer') {
+        this.expedition.handle(p, msg, isAdmin, now, [], this.players);
+        return;
+      }
+      if (now - r.lastAction < 65) return;
+      r.lastAction = now;
+      const wasAboard = this.expedition.aboard(id);
+      const boxes = [...this.worldBlocks, ...this.activeDoors.filter((door) => !door.open).map(doorBox)];
+      const error = this.expedition.handle(p, msg, isAdmin, now, boxes, this.players);
+      if (error) this.notice(id, error, 'error');
+      else if (wasAboard !== this.expedition.aboard(id)) {
+        this.release(p);
+        r.input = { ...idleInput(), seq: r.input.seq, yaw: p.yaw, pitch: p.pitch };
+      }
+      return;
+    }
+    if (msg.type === 'shuttle') {
+      if (!this.options.vibeTribe || this.expedition.aboard(id) || this.now() - r.lastAction < 65) return;
+      r.lastAction = this.now();
+      this.shuttles.sync(this.economy.launchPads());
+      const wasAboard = this.shuttles.aboard(id);
+      const boxes = [...this.worldBlocks, ...this.activeDoors.filter((door) => !door.open).map(doorBox)];
+      const error = this.shuttles.handle(p, msg, boxes);
+      if (error) this.notice(p.id, error, 'error');
+      else if (!wasAboard && this.shuttles.aboard(id)) {
+        this.release(p);
+        r.input = { ...idleInput(), seq: r.input.seq, yaw: p.yaw, pitch: p.pitch };
+      }
+      return;
+    }
     if (msg.type !== 'action' || typeof msg.action !== 'string') return;
     if (msg.action === 'release') {
       this.release(p);
       return;
     }
-    if (p.deadUntil) return;
+    if (p.deadUntil || this.shuttles.aboard(p.id) || this.expedition.aboard(p.id)) return;
     if (this.now() - r.lastAction < 65) return;
     r.lastAction = this.now();
     const target = typeof msg.target === 'string' ? msg.target.slice(0, 64) : '';
+    if (this.options.vibeTribe) {
+      if (msg.action === 'vehicle-summon' || msg.action === 'vehicle-exit' || msg.action === 'vehicle-lights') {
+        this.handleVehicleAction(p, msg.action, target);
+        return;
+      }
+      if (msg.action === 'claim-house') this.claimHouse(p, target);
+      if (msg.action === 'town-talk') this.talkTown(p, target);
+      if (msg.action === 'house-request') this.requestHouseAccess(p, target);
+      if (msg.action === 'house-accept' || msg.action === 'house-decline')
+        this.resolveHouseRequest(p, target, msg.value, msg.action === 'house-accept');
+      if (msg.action === 'district-clock' && p.admin && (target === 'day' || target === 'night')) {
+        const previous = this.districtClock;
+        this.districtClock = moveDistrictClock(previous, this.now(), target);
+        try {
+          this.onHouseClaim();
+        } catch {
+          this.districtClock = previous;
+          this.notice(p.id, 'Could not save the district clock.', 'error');
+        }
+      }
+      if (msg.action === 'emote' && DISTRICT_EMOTES.includes(target as DistrictEmote)) {
+        const start = this.now();
+        p.emote = { name: target as DistrictEmote, start, end: start + 2300 };
+      }
+      if (msg.action === 'interact' && this.doors.some((door) => door.id === target))
+        this.interact(p, target);
+      if (['door-lock', 'door-title', 'door-coowner'].includes(msg.action))
+        this.doorAction(p, msg.action, target, msg.value);
+      return;
+    }
     if (msg.action === 'vote') {
       this.castVote(p, msg.value === true);
       return;
@@ -707,8 +971,55 @@ export class Game {
   }
   step(dt = 1 / TICK_RATE): void {
     const now = this.now();
+    if (this.options.vibeTribe) {
+      this.phone.expire(now);
+      this.islands.update(now);
+      this.tournament.update(dt, now);
+      const colliders = [...this.worldBlocks, ...this.activeDoors.filter((d) => !d.open).map(doorBox)];
+      this.shuttles.sync(this.economy.launchPads());
+      const carried = this.shuttles.step(dt, now, colliders);
+      const disembarked = this.expedition.step(dt, now, colliders, this.players);
+      for (const p of this.players.values()) {
+        const runtime = this.runtime.get(p.id)!;
+        if (this.tournament.fighting(p.id)) {
+          p.seq = runtime.input.seq;
+          continue;
+        }
+        if (disembarked?.has(p.id)) {
+          p.seq = runtime.input.seq;
+          runtime.input = { ...idleInput(), seq: p.seq, yaw: p.yaw, pitch: p.pitch };
+          this.saveProfile(p);
+          continue;
+        }
+        if (this.expedition.aboard(p.id)) {
+          this.expedition.pin(p);
+          p.seq = runtime.input.seq;
+          p.yaw = runtime.input.yaw;
+          p.pitch = runtime.input.pitch;
+          Object.assign(runtime.input, { forward: 0, right: 0, jump: false, sprint: false, crouch: false });
+          continue;
+        }
+        if (carried.has(p.id)) {
+          p.seq = runtime.input.seq;
+          p.yaw = runtime.input.yaw;
+          p.pitch = runtime.input.pitch;
+          if (!this.shuttles.aboard(p.id)) {
+            runtime.input = { ...idleInput(), seq: p.seq, yaw: p.yaw, pitch: p.pitch };
+            this.saveProfile(p);
+          }
+          continue;
+        }
+        if (p.emote && now >= p.emote.end) p.emote = null;
+        this.advanceMovement(p, runtime, now, dt, [
+          ...colliders,
+          ...houseEntryBarriers(p, p, this.doors, now),
+        ]);
+      }
+      this.theater.reconcile();
+      return;
+    }
     this.contracts.tick();
-    const colliders = [...BLOCKS, ...this.doors.filter((d) => !d.open).map(doorBox), ...this.solidEntities()];
+    const colliders = [...this.worldBlocks, ...this.activeDoors.filter((d) => !d.open).map(doorBox), ...this.solidEntities()];
     for (const p of this.players.values()) {
       const r = this.runtime.get(p.id)!;
       const entries = [...this.contracts.contracts.values()]
@@ -752,12 +1063,7 @@ export class Game {
         p.reserve[w] = (p.reserve[w] ?? 0) - amount;
         p.reloadUntil = 0;
       }
-      const input = now - r.lastInput < 500 ? r.input : { ...r.input, forward: 0, right: 0, jump: false };
-      p.yaw = input.yaw;
-      p.pitch = input.pitch;
-      p.crouch = input.crouch;
-      movePlayer(p, input, dt, colliders);
-      p.seq = input.seq;
+      this.advanceMovement(p, r, now, dt, colliders);
       if (p.arrestedUntil) {
         p.x = clamp(p.x, -7.3, -2.7);
         p.z = clamp(p.z, -46.3, -38.6);
@@ -801,7 +1107,7 @@ export class Game {
         body.wakeUp();
       }
     }
-    for (const d of this.doors) this.doorBodies.get(d.id)!.collisionResponse = !d.open;
+    for (const d of this.activeDoors) this.doorBodies.get(d.id)!.collisionResponse = !d.open;
     for (const e of this.entities.values())
       this.bodies.get(e.id)!.collisionResponse = !(e.fading && e.fadeUntil > now);
     this.physics.step(dt);
@@ -811,7 +1117,8 @@ export class Game {
       e.y = b.position.y;
       e.z = b.position.z;
       e.q = { x: b.quaternion.x, y: b.quaternion.y, z: b.quaternion.z, w: b.quaternion.w };
-      if (Math.abs(e.x) > MAP_BOUND + 2 || Math.abs(e.z) > MAP_BOUND + 2 || e.y < -8 || e.y > 90)
+      const extent = this.options.vibeTribe ? WORLD_EXTENT : MAP_BOUND + 2;
+      if (Math.abs(e.x) > extent || Math.abs(e.z) > extent || e.y < -8 || e.y > 90)
         this.removeEntity(e.id);
     }
     if (now >= this.nextSalary) {
@@ -857,17 +1164,211 @@ export class Game {
       else this.system('The job vote did not pass.');
     }
   }
+  private talkTown(player: Player, target: string): void {
+    const profile = [...this.profiles.values()].find((candidate) => candidate.id === player.id);
+    if (!profile) return;
+    const result = talkToTownNpc(target, profile.townQuests, {
+      player,
+      time: this.now(),
+      colliders: [...this.worldBlocks, ...this.activeDoors.filter((door) => !door.open).map(doorBox)],
+    });
+    if (!result) {
+      this.notice(player.id, 'Move closer to speak.', 'error');
+      return;
+    }
+    if (result.progress) {
+      const previous = profile.townQuests;
+      const amount = player.money;
+      profile.townQuests = result.progress;
+      player.money = Math.min(1e9, amount + result.reward);
+      try {
+        this.onHouseClaim();
+      } catch {
+        profile.townQuests = previous;
+        player.money = profile.money = amount;
+        this.notice(player.id, 'Could not save quest progress.', 'error');
+        return;
+      }
+    }
+    this.onEvent(
+      {
+        type: 'town-dialog',
+        name: result.npc.name,
+        role: result.npc.role,
+        text: result.text,
+        reward: result.reward,
+      },
+      player.id,
+    );
+  }
+
+  sendHouseRequests(id: string): void {
+    if (!this.options.vibeTribe) return;
+    const requests = this.doors.flatMap((door) =>
+      door.owner === id
+        ? (door.accessRequests ?? []).map((resident) => ({
+            house: door.id,
+            houseName: houseFor(door.id)?.name ?? door.name,
+            resident,
+            residentName: this.contractName(resident),
+          }))
+        : [],
+    );
+    this.onEvent({ type: 'house-requests', requests }, id);
+  }
+
+  private requestHouseAccess(player: Player, id: string): void {
+    const house = houseFor(id);
+    const door = this.doors.find((candidate) => candidate.id === id);
+    if (!house || !door?.owner || !onHouseRing(player, house, 1.35) || canEnterHouse(player, door, this.now())) return;
+    const previous = door.accessRequests ?? [];
+    if (previous.includes(player.id)) {
+      this.notice(player.id, 'Your access request is waiting for the owner.');
+      return;
+    }
+    if (previous.length >= 24) {
+      this.notice(player.id, 'This house has too many pending requests.', 'error');
+      return;
+    }
+    door.accessRequests = [...previous, player.id];
+    try {
+      this.onHouseClaim();
+    } catch {
+      door.accessRequests = previous;
+      this.notice(player.id, 'Could not save this request. Try again.', 'error');
+      return;
+    }
+    this.sendHouseRequests(door.owner);
+    this.notice(door.owner, player.name + ' requested access to ' + house.name + '.');
+    this.notice(player.id, 'Sent an access request to the owner.', 'success');
+  }
+
+  private resolveHouseRequest(owner: Player, id: string, requester: unknown, accepted: boolean): void {
+    const door = this.doors.find((candidate) => candidate.id === id);
+    if (
+      !houseFor(id) ||
+      !door ||
+      door.owner !== owner.id ||
+      typeof requester !== 'string' ||
+      !door.accessRequests?.includes(requester)
+    )
+      return;
+    const previous = door.accessRequests;
+    const guests = door.coowners;
+    door.accessRequests = previous.filter((resident) => resident !== requester);
+    if (accepted && !guests.includes(requester)) door.coowners = [...guests, requester];
+    try {
+      this.onHouseClaim();
+    } catch {
+      door.accessRequests = previous;
+      door.coowners = guests;
+      this.notice(owner.id, 'Could not save your response. Try again.', 'error');
+      return;
+    }
+    this.sendHouseRequests(owner.id);
+    this.notice(
+      requester,
+      accepted ? owner.name + ' granted you house access.' : owner.name + ' declined your request.',
+    );
+  }
+
+  private claimHouse(player: Player, id: string): void {
+    const house = houseFor(id);
+    const door = this.doors.find((candidate) => candidate.id === id);
+    if (!house || !door || !onHouseRing(player, house, 1.35)) {
+      this.notice(player.id, 'Stand inside the entrance ring to occupy this house.', 'error');
+      return;
+    }
+    if (door.owner) {
+      this.notice(player.id, 'This house is already occupied.', 'error');
+      return;
+    }
+    if (this.doors.some((candidate) => houseFor(candidate.id) && candidate.owner === player.id)) {
+      this.notice(player.id, 'You already occupy a house in the district.', 'error');
+      return;
+    }
+    door.owner = player.id;
+    try {
+      this.onHouseClaim();
+    } catch {
+      door.owner = null;
+      this.notice(player.id, 'Could not save the occupancy. Try again.', 'error');
+      return;
+    }
+    this.notice(player.id, house.name + ' is now yours.', 'success');
+    this.economy.send(player.id);
+  }
+
+  private handleVehicleAction(player: Player, action: 'vehicle-summon' | 'vehicle-exit' | 'vehicle-lights', id: string): void {
+    if (action === 'vehicle-lights') {
+      if (player.vehicle && this.ownedRoadVehicleKind(player.id, player.vehicle.car)) {
+        player.vehicle = { ...player.vehicle, lights: !player.vehicle.lights };
+      }
+      return;
+    }
+    const boxes = [...this.worldBlocks, ...this.activeDoors.filter((door) => !door.open).map(doorBox),
+      ...houseEntryBarriers(player, player, this.doors)];
+    if (action === 'vehicle-exit') {
+      if (player.vehicle && !exitVehicle(player, boxes)) this.notice(player.id, 'Brake to a stop before exiting.');
+      return;
+    }
+    const kind = this.ownedRoadVehicleKind(player.id, id);
+    if (!kind) {
+      this.notice(player.id, 'Select a road vehicle you own.', 'error');
+      return;
+    }
+    if (!boardVehicle(player, id, boxes, kind)) {
+      this.notice(player.id, player.vehicle ? 'Exit your current vehicle first.' : 'Stand on clear outdoor ground to ride.', 'error');
+    } else this.release(player);
+  }
+
+  private ownedRoadVehicleKind(resident: string, vehicle: string): RoadVehicleKind | undefined {
+    if (this.economy.ownsRoadVehicle(resident, vehicle)) return roadVehicleKind(vehicle);
+    const category = this.studio.vehicleCategory(resident, vehicle);
+    return category === 'shuttle' ? undefined : category;
+  }
+
+  private advanceMovement(p: Player, r: Runtime, now: number, dt: number, colliders: Box[]): void {
+    const input = now - r.lastInput < 500 ? r.input : { ...r.input, forward: 0, right: 0, jump: false };
+    p.yaw = input.yaw;
+    p.pitch = input.pitch;
+    p.crouch = !p.vehicle && input.crouch;
+    if (p.vehicle) {
+      if (this.ownedRoadVehicleKind(p.id, p.vehicle.car)) driveVehicle(p, p.vehicle, input, dt, colliders);
+      else exitVehicle(p, colliders, true);
+    } else movePlayer(p, input, dt, colliders, this.options.vibeTribe);
+    p.seq = input.seq;
+  }
+
   snapshot(): Snapshot {
     return {
       type: 'state',
       time: this.now(),
-      players: [...this.players.values()],
-      doors: this.doors,
-      entities: [...this.entities.values()],
-      laws: this.laws,
-      lockdown: this.lockdown,
+      players: [...this.players.values()].map(({ admin: _role, ...player }) => this.options.vibeTribe ? {
+        ...player,
+        wardrobe: (this.economy.owns(player.id, 'threads') ? 1 : 0) | (this.economy.owns(player.id, 'accessories') ? 2 : 0),
+      } : player),
+      doors: this.options.vibeTribe
+        ? this.activeDoors.map(({ accessRequests: _privateRequests, ...door }) => {
+            const building = BUILDINGS.find((candidate) => candidate.id === door.id);
+            return building
+              ? {
+                  ...door,
+                  name: buildingDisplayName(building),
+                  ownerName: houseFor(door.id) && door.owner ? this.contractName(door.owner) : undefined,
+                }
+              : door;
+          })
+        : this.doors,
+      entities: this.options.vibeTribe ? [] : [...this.entities.values()],
+      laws: this.options.vibeTribe ? [] : this.laws,
+      lockdown: !this.options.vibeTribe && this.lockdown,
       vote: this.vote,
       nextSalary: this.nextSalary,
+      districtClock: this.options.vibeTribe ? this.districtClock : undefined,
+      launchPads: this.options.vibeTribe ? this.economy.installedPads() : undefined,
+      shuttles: this.options.vibeTribe ? this.shuttles.views() : undefined,
+      expedition: this.options.vibeTribe ? this.expedition.view() : undefined,
     };
   }
   changeJob(p: Player, job: JobId): void {
@@ -1058,7 +1559,7 @@ export class Game {
       dir = direction(p.yaw, 0);
     const pos = { x: p.x + dir.x * 2.5, y: p.y + h / 2 + 0.1, z: p.z + dir.z * 2.5 };
     const box = { ...pos, w, h, d };
-    const colliders = [...BLOCKS, ...this.doors.filter((v) => !v.open).map(doorBox), ...this.solidEntities()];
+    const colliders = [...this.worldBlocks, ...this.activeDoors.filter((v) => !v.open).map(doorBox), ...this.solidEntities()];
     const hit = colliders.some(
       (b) =>
         Math.abs(b.x - box.x) < (b.w + box.w) / 2 &&
@@ -1300,6 +1801,7 @@ export class Game {
       d.coowners = [];
       d.locked = false;
       d.name = INITIAL_DOORS.find((v) => v.id === d.id)!.name;
+      this.studio.releaseHouse(d.id);
       this.notice(p.id, 'Property sold for 65% of the purchase price.', 'success');
     }
     if (action === 'door-title' && d.owner === p.id) d.name = cleanText(value, 40) || d.name;
@@ -1346,11 +1848,22 @@ export class Game {
     this.sound('cash', jar);
   }
   interact(p: Player, target: string): void {
-    const d = this.doors.find((v) => v.id === target);
+    const d = this.activeDoors.find((v) => v.id === target);
     if (d) {
       if (!this.reachable(p, { x: d.x, y: (d.y ?? 0) + 1.4, z: d.z }, INTERACT_RANGE, undefined, d.id))
         return;
-      if (d.locked && !this.ownsDoor(p, d)) {
+      const house = this.options.vibeTribe && houseFor(d.id);
+      const exiting = house && houseContains(d.id, p);
+      const houseAccess = house && canEnterHouse(p, d, this.now());
+      if (house && !exiting && !houseAccess) {
+        this.notice(
+          p.id,
+          d.owner ? 'Use the entrance ring to request access.' : 'Occupy this house to get access.',
+          'error',
+        );
+        return;
+      }
+      if (d.locked && !exiting && !houseAccess && !p.admin && !this.ownsDoor(p, d)) {
         this.notice(p.id, 'Locked. You need keys or a lockpick.', 'error');
         return;
       }
@@ -1679,7 +2192,21 @@ export class Game {
       text = cleanText(raw, 240);
     if (!text || this.now() - r.lastChat < 700) return;
     r.lastChat = this.now();
+    const meetup = this.islands.groupFor(p.id);
+    if (meetup) {
+      this.onChat({ playerId: p.id, name: p.name, job: p.job, text, channel: 'group' });
+      for (const other of this.players.values())
+        if (this.islands.groupFor(other.id) === meetup)
+          this.onEvent({ type: 'chat', name: p.name, text, channel: 'group' }, other.id);
+      return;
+    }
     const [command, ...words] = text.split(/\s+/);
+    if (
+      this.options.vibeTribe &&
+      command.startsWith('/') &&
+      !['/w', '/whisper', '/y', '/yell', '/ooc', '//', '/pm'].includes(command.toLowerCase())
+    )
+      return;
     const args = words.join(' ');
     let channel: 'local' | 'whisper' | 'yell' | 'ooc' | 'advert' | 'broadcast' | 'radio' | 'me' | 'group' =
         'local',
@@ -1854,7 +2381,7 @@ export class Game {
                 : ['boss', 'gangster', 'thief'].includes(p.job)
                   ? ['boss', 'gangster', 'thief'].includes(other.job)
                   : other.job === p.job
-              : distance(p, other) <
+              : !this.islands.groupFor(other.id) && distance(p, other) <
                 CHAT_RANGES[channel === 'whisper' || channel === 'yell' ? channel : 'local']
         )
           this.onEvent(event, other.id);

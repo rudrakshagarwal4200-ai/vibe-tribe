@@ -9,7 +9,9 @@ export interface Delta {
   doors: Patch<Door>[];
   removedPlayers: string[];
   removedEntities: string[];
-  world: Partial<Pick<Snapshot, 'laws' | 'lockdown' | 'vote' | 'nextSalary'>>;
+  world: Partial<
+    Pick<Snapshot, 'laws' | 'lockdown' | 'vote' | 'nextSalary' | 'districtClock' | 'launchPads' | 'shuttles' | 'expedition'>
+  >;
 }
 function changes<T extends { id: string }>(before: T[], after: T[]): Patch<T>[] {
   const old = new Map(before.map((v) => [v.id, v]));
@@ -28,7 +30,16 @@ const removed = <T extends { id: string }>(before: T[], after: T[]) => {
 };
 export function makeDelta(before: Snapshot, after: Snapshot): Delta {
   const world: Delta['world'] = {};
-  for (const key of ['laws', 'lockdown', 'vote', 'nextSalary'] as const)
+  for (const key of [
+    'laws',
+    'lockdown',
+    'vote',
+    'nextSalary',
+    'districtClock',
+    'launchPads',
+    'shuttles',
+    'expedition',
+  ] as const)
     if (JSON.stringify(before[key]) !== JSON.stringify(after[key]))
       Object.assign(world, { [key]: after[key] });
   return {

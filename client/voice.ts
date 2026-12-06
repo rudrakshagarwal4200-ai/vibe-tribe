@@ -1,3 +1,4 @@
+import { browserStorage } from './storage.ts';
 import workletUrl from './voice-worklet.ts?worker&url';
 import {
   decodeVoiceFrame,
@@ -5,10 +6,13 @@ import {
   inVoiceRange,
   PLAYER_ID_PATTERN,
   VOICE_BACKLOG_BYTES,
+  VOICE_FRAME_BYTES,
+  VOICE_ID_BYTES,
   VOICE_RANGE,
   VOICE_SAMPLE_RATE,
 } from '../shared/voice.ts';
 import type { Player, Vec3 } from '../shared/types.ts';
+import { phoneVoiceTag, tagPhoneVoiceFrame, type PhoneVoiceRoute } from '../shared/vibe-phone.ts';
 
 export interface VoiceStatus {
   connected: boolean;
@@ -20,7 +24,7 @@ export interface VoiceStatus {
   muted: ReadonlySet<string>;
 }
 interface Speaker {
-  panner: PannerNode;
+  panner?: PannerNode;
   sources: Set<AudioBufferSourceNode>;
   nextTime: number;
   lastHeard: number;
@@ -42,6 +46,9 @@ export class ProximityVoice {
   private microphone: VoiceStatus['microphone'] = 'off';
   private request = 0;
   private talking = false;
+  private pushToTalk = false;
+  private phoneCall?: PhoneVoiceRoute;
+  private captureGeneration = 0;
   private deafened = false;
   private volume = 0.8;
   private level = 0;
@@ -71,7 +78,7 @@ export class ProximityVoice {
       }),
   ) {
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem('openrp-voice-mutes') ?? '[]');
+      const saved: unknown = JSON.parse(browserStorage.get('voice-mutes') ?? '[]');
       if (Array.isArray(saved))
         this.muted = new Set(
           saved.filter((id) => typeof id === 'string' && PLAYER_ID_PATTERN.test(id)).slice(-1000),
@@ -79,6 +86,9 @@ export class ProximityVoice {
     } catch {
       /* Ignore invalid local preferences. */
     }
+    window.addEventListener('focus', () => this.syncTalking());
+    window.addEventListener('blur', () => this.setTalking(false));
+    document.addEventListener('visibilitychange', () => this.syncTalking());
   }
 
   get status(): VoiceStatus {
@@ -127,6 +137,7 @@ export class ProximityVoice {
       this.prepared = context.audioWorklet.addModule(workletUrl);
       context.onstatechange = () => {
         if (context.state !== 'running') this.setTalking(false);
+        else this.syncTalking();
       };
     }
     try {
@@ -188,6 +199,7 @@ export class ProximityVoice {
     this.ticket = '';
     clearTimeout(this.reconnect);
     this.connected = false;
+    this.phoneCall = undefined;
     this.disableMicrophone();
     const socket = this.socket;
     this.socket = undefined;
@@ -199,7 +211,7 @@ export class ProximityVoice {
   }
 
   async enableMicrophone(): Promise<void> {
-    if (!this.connected || this.microphone === 'requesting') return;
+    if (!this.connected || this.microphone === 'requesting' || this.microphone === 'ready') return;
     const request = ++this.request;
     this.microphone = 'requesting';
     this.changed();
@@ -223,14 +235,17 @@ export class ProximityVoice {
       this.filter = this.context.createBiquadFilter();
       this.filter.type = 'lowpass';
       this.filter.frequency.value = 7000;
-      this.capture = new AudioWorkletNode(this.context, 'openrp-voice-capture', {
+      this.capture = new AudioWorkletNode(this.context, 'vibe-tribe-voice-capture', {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],
         channelCount: 1,
       });
-      this.capture.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+      this.capture.port.onmessage = ({
+        data,
+      }: MessageEvent<{ samples: Float32Array; generation: number }>) => {
         if (
+          data.generation !== this.captureGeneration ||
           !this.talking ||
           !this.connected ||
           !this.socket ||
@@ -238,9 +253,15 @@ export class ProximityVoice {
           this.socket.bufferedAmount > VOICE_BACKLOG_BYTES
         )
           return;
-        this.socket.send(encodeVoiceFrame(data, ++this.sequence));
+        const frame = encodeVoiceFrame(data.samples, ++this.sequence);
+        this.socket.send(
+          this.phoneCall ? tagPhoneVoiceFrame(new Uint8Array(frame), this.phoneCall.id) : frame,
+        );
         this.sent++;
-        this.level = Math.min(1, Math.sqrt(data.reduce((sum, n) => sum + n * n, 0) / data.length) * 4);
+        this.level = Math.min(
+          1,
+          Math.sqrt(data.samples.reduce((sum, n) => sum + n * n, 0) / data.samples.length) * 4,
+        );
       };
       this.capture.onprocessorerror = () => {
         this.disableMicrophone();
@@ -253,6 +274,7 @@ export class ProximityVoice {
           this.onNotice('Your microphone was disconnected. Enable it to try again.');
         };
       this.microphone = 'ready';
+      this.syncTalking();
       this.changed();
     } catch (error) {
       stream?.getTracks().forEach((track) => track.stop());
@@ -273,6 +295,7 @@ export class ProximityVoice {
 
   disableMicrophone(): void {
     ++this.request;
+    if (this.microphone !== 'unsupported') this.microphone = 'off';
     this.setTalking(false);
     this.capture?.disconnect();
     this.capture?.port.close();
@@ -286,11 +309,24 @@ export class ProximityVoice {
     this.source = undefined;
     this.filter = undefined;
     this.stream = undefined;
-    if (this.microphone !== 'unsupported') this.microphone = 'off';
     this.changed();
   }
 
   setTalking(wanted: boolean): void {
+    this.pushToTalk = wanted && !this.phoneCall;
+    this.syncTalking();
+  }
+
+  setPhoneCall(call?: PhoneVoiceRoute): void {
+    if (this.phoneCall?.id === call?.id) return;
+    this.phoneCall = call;
+    this.pushToTalk = false;
+    this.clearSpeakers();
+    this.syncTalking(true);
+  }
+
+  private syncTalking(resetCapture = false): void {
+    const wanted = this.phoneCall ? !document.hidden && document.hasFocus() : this.pushToTalk;
     const active =
       wanted &&
       this.connected &&
@@ -299,13 +335,14 @@ export class ProximityVoice {
       !!this.me &&
       !this.me.deadUntil &&
       this.context?.state === 'running';
-    if (active === this.talking) return;
+    if (active === this.talking && !resetCapture) return;
     this.talking = active;
     this.level = 0;
     this.stream?.getAudioTracks().forEach((track) => {
       track.enabled = active;
     });
-    this.capture?.port.postMessage(active);
+    this.captureGeneration++;
+    this.capture?.port.postMessage({ active, generation: this.captureGeneration });
     this.configure();
     this.changed();
   }
@@ -321,7 +358,10 @@ export class ProximityVoice {
     if (this.deafened) {
       this.setTalking(false);
       this.clearSpeakers();
-    } else void this.prepare();
+    } else {
+      void this.prepare();
+      this.syncTalking();
+    }
     this.setVolume(this.volume);
     this.configure();
     this.changed();
@@ -335,7 +375,7 @@ export class ProximityVoice {
       this.removeSpeaker(id);
     }
     try {
-      localStorage.setItem('openrp-voice-mutes', JSON.stringify([...this.muted].slice(-1000)));
+      browserStorage.set('voice-mutes', JSON.stringify([...this.muted].slice(-1000)));
     } catch {
       /* Muting still works when browser storage is unavailable. */
     }
@@ -365,9 +405,13 @@ export class ProximityVoice {
     if (me.deadUntil) this.setTalking(false);
     for (const [id] of this.peers) {
       const player = this.players.get(id);
-      if (!player || player.deadUntil || me.deadUntil || !inVoiceRange(me, player)) this.removeSpeaker(id);
+      const reachable = this.phoneCall?.peerId === id || (player && inVoiceRange(me, player));
+      if (!reachable || player?.deadUntil || me.deadUntil) this.removeSpeaker(id);
     }
-    if (changed) this.configure();
+    if (changed) {
+      this.configure();
+      this.syncTalking();
+    }
   }
 
   updateListener(position: Vec3, forward: Vec3, up: Vec3): void {
@@ -382,10 +426,11 @@ export class ProximityVoice {
     }
     for (const [id, peer] of this.peers) {
       const player = this.players.get(id);
-      if (!player || performance.now() - peer.lastHeard > 1000) {
+      if (performance.now() - peer.lastHeard > 1000 || (peer.panner && !player)) {
         this.removeSpeaker(id);
         continue;
       }
+      if (!peer.panner || !player) continue;
       peer.panner.positionX.setTargetAtTime(player.x, context.currentTime, 0.03);
       peer.panner.positionY.setTargetAtTime(
         player.y + (player.crouch ? 1.02 : 1.63),
@@ -408,22 +453,32 @@ export class ProximityVoice {
       this.me.deadUntil
     )
       return;
+    const frameBytes = VOICE_ID_BYTES + VOICE_FRAME_BYTES;
+    if (this.phoneCall) {
+      if (phoneVoiceTag(new Uint8Array(packet), frameBytes) !== this.phoneCall.id) return;
+      packet = packet.slice(0, frameBytes);
+    }
     const frame = decodeVoiceFrame(packet);
     if (!frame || frame.id === this.myId || this.muted.has(frame.id)) return;
     const player = this.players.get(frame.id);
-    if (!player || player.deadUntil || !inVoiceRange(player, this.me)) return;
+    if (player?.deadUntil) return;
+    if (this.phoneCall ? frame.id !== this.phoneCall.peerId : !player || !inVoiceRange(player, this.me))
+      return;
     let peer = this.peers.get(frame.id);
     if (!peer) {
-      const panner = context.createPanner();
-      panner.panningModel = 'HRTF';
-      panner.distanceModel = 'linear';
-      panner.refDistance = 2;
-      panner.maxDistance = VOICE_RANGE;
-      panner.rolloffFactor = 1;
-      panner.positionX.value = player.x;
-      panner.positionY.value = player.y + (player.crouch ? 1.02 : 1.63);
-      panner.positionZ.value = player.z;
-      panner.connect(this.master);
+      let panner: PannerNode | undefined;
+      if (!this.phoneCall && player) {
+        panner = context.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'linear';
+        panner.refDistance = 2;
+        panner.maxDistance = VOICE_RANGE;
+        panner.rolloffFactor = 1;
+        panner.positionX.value = player.x;
+        panner.positionY.value = player.y + (player.crouch ? 1.02 : 1.63);
+        panner.positionZ.value = player.z;
+        panner.connect(this.master);
+      }
       peer = { panner, sources: new Set(), nextTime: 0, lastHeard: 0, sequence: (frame.sequence - 1) >>> 0 };
       this.peers.set(frame.id, peer);
     }
@@ -438,7 +493,7 @@ export class ProximityVoice {
     buffer.getChannelData(0).set(frame.samples);
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(peer.panner);
+    source.connect(peer.panner ?? this.master);
     const start = peer.nextTime < context.currentTime + 0.005 ? context.currentTime + 0.06 : peer.nextTime;
     peer.nextTime = start + buffer.duration;
     peer.sources.add(source);
@@ -456,7 +511,7 @@ export class ProximityVoice {
       source.stop();
       source.disconnect();
     }
-    peer.panner.disconnect();
+    peer.panner?.disconnect();
     this.peers.delete(id);
   }
 

@@ -1,0 +1,197 @@
+import {
+  findLanding,
+  landingClear,
+  SHUTTLE_ALTITUDE,
+  SHUTTLE_SPEED,
+  SHUTTLE_STOPS,
+  shuttleBoardRange,
+  shuttleHome,
+  type ShuttleClientMessage,
+  type ShuttlePermit,
+  type ShuttleView,
+} from '../shared/shuttle.ts';
+import { insideBuilding } from '../shared/map.ts';
+import type { Box, Player, Vec3 } from '../shared/types.ts';
+
+interface Craft {
+  view: ShuttleView;
+  home: NonNullable<ReturnType<typeof shuttleHome>>;
+  path: Vec3[];
+  readyUntil: number;
+  rider?: Player;
+  safePosition?: Vec3;
+  retiring?: boolean;
+}
+
+const READY_MS = 90_000;
+
+export class ShuttleFleet {
+  private craft = new Map<string, Craft>();
+
+  sync(permits: readonly ShuttlePermit[]): void {
+    const active = new Map(permits.map((permit) => [permit.owner, permit.house]));
+    for (const [owner, craft] of this.craft) {
+      if (active.get(owner) === craft.view.house) {
+        craft.retiring = false;
+        continue;
+      }
+      if (craft.view.phase === 'flying' && craft.rider) craft.retiring = true;
+      else this.craft.delete(owner);
+    }
+    for (const permit of permits) {
+      if (this.craft.has(permit.owner)) continue;
+      const home = shuttleHome(permit.house);
+      if (home)
+        this.craft.set(permit.owner, {
+          view: { ...permit, ...home.hover, phase: 'parked', heading: home.heading, destination: null },
+          home,
+          path: [],
+          readyUntil: 0,
+        });
+    }
+  }
+
+  views(): ShuttleView[] {
+    return [...this.craft.values()].map(({ view }) => ({ ...view }));
+  }
+
+  aboard(id: string): boolean {
+    return !!this.craft.get(id)?.rider;
+  }
+
+  safePosition(id: string): Vec3 | undefined {
+    return this.craft.get(id)?.safePosition;
+  }
+
+  disconnect(id: string): void {
+    const craft = this.craft.get(id);
+    if (!craft) return;
+    if (craft.retiring) this.craft.delete(id);
+    else this.returnHome(craft);
+  }
+
+  handle(player: Player, message: ShuttleClientMessage, boxes: readonly Box[]): string | undefined {
+    const craft = this.craft.get(player.id);
+    if (!craft || craft.retiring) return 'Buy a launch pad for a house you own first.';
+    if (player.deadUntil || player.arrestedUntil || player.vehicle)
+      return 'Exit your vehicle and stand outdoors to use the shuttle.';
+    const { view } = craft;
+    if (message.action === 'call') {
+      if (view.phase !== 'parked' && view.phase !== 'returning') return;
+      if (!player.grounded || Math.abs(player.y) > 0.55 || insideBuilding(player))
+        return 'Step outside at ground level to call the shuttle.';
+      const pickup = findLanding(player, boxes, 12);
+      if (!pickup) return 'Move to an open area to call your shuttle.';
+      this.route(craft, pickup, 'calling');
+    } else if (message.action === 'board') {
+      if (view.phase !== 'ready' || !player.grounded || !shuttleBoardRange(player, view)) {
+        return 'Walk onto the shuttle to board.';
+      }
+      if (!landingClear(view.x, view.z, boxes)) return 'The pickup area is blocked.';
+      craft.rider = player;
+      craft.safePosition = { x: player.x, y: player.y, z: player.z };
+      player.vx = player.vy = player.vz = 0;
+      player.crouch = false;
+      player.emote = null;
+      view.phase = 'boarded';
+    } else if (message.action === 'choose') {
+      if (view.phase !== 'boarded' || craft.rider !== player)
+        return 'Board your shuttle before choosing a destination.';
+      const stop = SHUTTLE_STOPS.find(({ id }) => id === message.destination);
+      if (!stop) return 'Choose a listed destination.';
+      const landing = findLanding(stop.anchor, boxes, 36);
+      if (!landing) return 'No clear outdoor landing is available there.';
+      view.destination = stop.id;
+      this.route(craft, landing, 'flying');
+    } else if (message.action === 'cancel' && view.phase !== 'flying' && view.phase !== 'parked') {
+      this.returnHome(craft);
+    }
+  }
+
+  step(dt: number, now: number, boxes: readonly Box[]): Set<string> {
+    const carried = new Set<string>();
+    for (const [owner, craft] of this.craft) {
+      const { view, rider } = craft;
+      if (rider) carried.add(rider.id);
+      if (view.phase === 'ready' && craft.readyUntil <= now) this.returnHome(craft);
+      if (craft.path.length === 0) continue;
+      const landing = craft.path.at(-1);
+      if (landing?.y === 0 && craft.path.length === 1 && !landingClear(landing.x, landing.z, boxes)) {
+        const alternate =
+          findLanding(landing, boxes, 24) ??
+          (craft.safePosition && findLanding(craft.safePosition, boxes, 12));
+        if (!alternate) {
+          if (!rider) this.returnHome(craft);
+          continue;
+        }
+        this.route(craft, alternate, view.phase);
+      }
+      const previous = { x: view.x, y: view.y, z: view.z };
+      this.move(craft, dt * SHUTTLE_SPEED);
+      if (rider) {
+        rider.x += view.x - previous.x;
+        rider.y += view.y - previous.y;
+        rider.z += view.z - previous.z;
+        rider.vx = rider.vy = rider.vz = 0;
+        rider.grounded = view.y <= 0.02;
+      }
+      if (craft.path.length) continue;
+      if (view.phase === 'returning') {
+        view.phase = 'parked';
+        view.heading = craft.home.heading;
+      } else if (view.phase === 'calling' || view.phase === 'flying') {
+        craft.rider = undefined;
+        craft.safePosition = undefined;
+        view.destination = null;
+        view.phase = 'ready';
+        craft.readyUntil = now + (rider ? 18_000 : READY_MS);
+        if (craft.retiring) this.craft.delete(owner);
+      }
+    }
+    return carried;
+  }
+
+  private returnHome(craft: Craft): void {
+    craft.rider = undefined;
+    craft.safePosition = undefined;
+    craft.view.destination = null;
+    this.route(craft, craft.home.hover, 'returning');
+  }
+
+  private route(craft: Craft, destination: Vec3, phase: ShuttleView['phase']): void {
+    const { view } = craft;
+    craft.view.phase = phase;
+    const horizontal = Math.hypot(destination.x - view.x, destination.z - view.z);
+    craft.path =
+      horizontal < 0.05
+        ? [destination]
+        : [
+            { x: view.x, y: SHUTTLE_ALTITUDE, z: view.z },
+            { ...destination, y: SHUTTLE_ALTITUDE },
+            destination,
+          ];
+  }
+
+  private move(craft: Craft, remaining: number): void {
+    const { view } = craft;
+    while (remaining > 0 && craft.path.length) {
+      const target = craft.path[0];
+      const dx = target.x - view.x,
+        dy = target.y - view.y,
+        dz = target.z - view.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < 1e-7) {
+        craft.path.shift();
+        continue;
+      }
+      const travel = Math.min(remaining, distance);
+      const fraction = travel / distance;
+      view.x += dx * fraction;
+      view.y += dy * fraction;
+      view.z += dz * fraction;
+      if (Math.hypot(dx, dz) > 0.05) view.heading = Math.atan2(dx, dz);
+      remaining -= travel;
+      if (travel >= distance) craft.path.shift();
+    }
+  }
+}

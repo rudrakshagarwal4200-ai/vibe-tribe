@@ -65,7 +65,7 @@ for (const sampleRate of [44100, 48000])
       AudioWorkletProcessor: class {
         port = {
           onmessage: (_: unknown) => {},
-          postMessage: (data: Float32Array) => packets.push(data.slice()),
+          postMessage: ({ samples }: { samples: Float32Array }) => packets.push(samples.slice()),
         };
       },
       registerProcessor: (_name: string, processor: unknown) => {
@@ -76,12 +76,12 @@ for (const sampleRate of [44100, 48000])
     const block = new Float32Array(128).fill(0.25);
     for (let i = 0; i < 20; i++) processor.process([[block]]);
     assert.equal(packets.length, 0, 'microphone is gated off initially');
-    processor.port.onmessage({ data: true });
+    processor.port.onmessage({ data: { active: true, generation: 1 } });
     for (let offset = 0; offset < sampleRate; offset += 128)
       processor.process([[new Float32Array(Math.min(128, sampleRate - offset)).fill(0.25)]]);
     assert.equal(packets.length, 50, 'one second becomes 50 complete 20 ms packets');
     assert.ok(packets.every((p) => p.length === 320 && p.every((n) => Math.abs(n - 0.25) < 0.00001)));
-    processor.port.onmessage({ data: false });
+    processor.port.onmessage({ data: { active: false, generation: 2 } });
     for (let i = 0; i < 20; i++) processor.process([[block]]);
     assert.equal(packets.length, 50, 'releasing push-to-talk stops capture');
   });
@@ -277,7 +277,7 @@ test(
 );
 
 // Exercise authoritative live-position/death gates without a transport or server replica.
-test('voice relay reevaluates death and range on every frame', () => {
+test('voice relay reevaluates death, range and meetup group on every frame', () => {
   class Socket implements VoiceSocket {
     readyState = 1;
     packets: (string | Uint8Array)[] = [];
@@ -297,7 +297,7 @@ test('voice relay reevaluates death and range on every frame', () => {
       this.listeners.get('message')?.({ data });
     }
   }
-  const game = new Game();
+  const game = new Game({ vibeTribe: true });
   const a = game.join('Speaker').player,
     b = game.join('Listener').player;
   Object.assign(a, { x: 0, y: 0, z: 24 });
@@ -331,6 +331,16 @@ test('voice relay reevaluates death and range on every frame', () => {
     b.x = 2;
     speak();
     assert.equal(sockets[1].packets.length, 2);
+    Object.assign(a, { x: 228, y: 0, z: -19 });
+    Object.assign(b, { x: 228, y: 0, z: -15 });
+    game.handle(a.id, { type: 'island', action: 'claim', stall: 0, name: 'Talk shop' });
+    assert.ok(game.islands.groupFor(a.id));
+    assert.equal(game.islands.groupFor(b.id), undefined);
+    speak();
+    assert.equal(sockets[1].packets.length, 2);
+    b.z = -18;
+    speak();
+    assert.equal(sockets[1].packets.length, 3);
   } finally {
     relay.close();
   }

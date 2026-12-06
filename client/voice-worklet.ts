@@ -9,6 +9,7 @@ declare function registerProcessor(name: string, processor: typeof AudioWorkletP
 
 class VoiceCapture extends AudioWorkletProcessor {
   private active = false;
+  private generation = 0;
   private frame = new Float32Array(VOICE_SAMPLES);
   private cursor = 0;
   private phase = 0;
@@ -17,8 +18,9 @@ class VoiceCapture extends AudioWorkletProcessor {
 
   constructor() {
     super();
-    this.port.onmessage = ({ data }) => {
-      this.active = data === true;
+    this.port.onmessage = ({ data }: MessageEvent<{ active: boolean; generation: number }>) => {
+      this.active = data.active;
+      this.generation = data.generation;
       this.cursor = this.phase = this.sum = this.weight = 0;
     };
   }
@@ -40,7 +42,7 @@ class VoiceCapture extends AudioWorkletProcessor {
           this.frame[this.cursor++] = this.sum / this.weight;
           this.phase = this.sum = this.weight = 0;
           if (this.cursor === VOICE_SAMPLES) {
-            this.port.postMessage(this.frame, [this.frame.buffer]);
+            this.port.postMessage({ samples: this.frame, generation: this.generation }, [this.frame.buffer]);
             this.frame = new Float32Array(VOICE_SAMPLES);
             this.cursor = 0;
           }
@@ -52,4 +54,4 @@ class VoiceCapture extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('openrp-voice-capture', VoiceCapture);
+registerProcessor('vibe-tribe-voice-capture', VoiceCapture);
