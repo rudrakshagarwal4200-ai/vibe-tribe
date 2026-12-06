@@ -18,6 +18,7 @@ import { VibePhone } from './vibe-phone.ts';
 import { PhoneQuests } from './phone-quests.ts';
 import { RoadsideHud } from './roadside-hud.ts';
 import { BICYCLE_STANDS, gasStationAt } from '../shared/roadside.ts';
+import { SHOWCASE_ISLAND } from '../shared/showcase.ts';
 import { AirTravel } from './air-travel.ts';
 import { Shuttle } from './shuttle.ts';
 import { createCarFactory } from './car-model.ts';
@@ -205,10 +206,14 @@ const mission = new MissionControl(send, (running) => {
 });
 const carModel = createCarFactory();
 const districtVehicles = new DistrictVehicles(scene, carModel);
-const airTravel = new AirTravel(scene, (blocked) => {
-  if (blocked) releaseControls();
-  else if (me) ui.onResume();
-});
+const airTravel = new AirTravel(
+  scene,
+  (blocked) => {
+    if (blocked) releaseControls();
+    else if (me) ui.onResume();
+  },
+  { ...SHOWCASE_ISLAND, x: 0, z: 0 },
+);
 ui.onDroneView = toggleDroneView;
 const shuttle = new Shuttle(scene, {
   send,
