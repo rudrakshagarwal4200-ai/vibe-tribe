@@ -2,8 +2,10 @@ import { BLOCKS, BUILDINGS, FLOOR_HEIGHT, LOOP_ROAD_WIDTH, toWorld } from '../sh
 import { BRIDGES, ISLAND_PATHS, RUNWAYS, WORLD_DECKS, WORLD_EXTENT } from '../shared/sky-district.ts';
 import { THEATER_SITE } from '../shared/theater.ts';
 import { ARENA, BRAND_ROOMS, ISLAND_STREETS, MEETUP, BAZAAR_SHOPS, SHOWCASE } from '../shared/island-venues.ts';
+import { SHOWCASE_ISLAND, SHOWCASE_PAD } from '../shared/showcase.ts';
 
 export const MAP_RADIUS = WORLD_EXTENT + 12;
+export const SHOWCASE_MAP_RADIUS = 71;
 export const MAP_ASPECT = 135 / 106;
 
 const angle = -0.14;
@@ -12,8 +14,8 @@ const sine = Math.sin(angle);
 const incline = 0.73;
 const rise = Math.sqrt(1 - incline * incline);
 
-export function mapPosition(x: number, z: number, y = 0): { x: number; y: number } {
-  const width = 2 * MAP_RADIUS;
+export function mapPosition(x: number, z: number, y = 0, upper = false): { x: number; y: number } {
+  const width = 2 * (upper ? SHOWCASE_MAP_RADIUS : MAP_RADIUS);
   return {
     x: 0.5 + (x * cosine - z * sine) / width,
     y: 0.5 + (((x * sine + z * cosine) * incline - y * rise) / width) * MAP_ASPECT,
@@ -29,7 +31,7 @@ type Point = { x: number; z: number };
 type Volume = { corners: Point[]; height: number };
 
 /** One cached drawing of the live district footprints, road centerlines and roof heights. */
-export function createDistrictMap(): HTMLCanvasElement {
+export function createDistrictMap(upper = false): HTMLCanvasElement {
   const size = 1600;
   const image = document.createElement('canvas');
   image.width = size;
@@ -37,7 +39,7 @@ export function createDistrictMap(): HTMLCanvasElement {
   const ctx = image.getContext('2d')!;
   const scale = size / (2 * MAP_RADIUS);
   const world = (point: Point, height = 0) => {
-    const projected = mapPosition(point.x, point.z, height);
+    const projected = mapPosition(point.x, point.z, height, upper);
     return { x: projected.x * size, y: projected.y * image.height };
   };
   const polygon = (corners: (Point & { height?: number })[], fill: string, stroke?: string) => {
@@ -70,6 +72,25 @@ export function createDistrictMap(): HTMLCanvasElement {
       const heading = (i / 96) * Math.PI * 2;
       return { x: x + radius * Math.cos(heading), z: z + radius * Math.sin(heading), height };
     });
+  if (upper) {
+    polygon(outline(0, 0, SHOWCASE_ISLAND.radius - 1.3, -3), '#23262d', '#41444c');
+    polygon(outline(0, 0, SHOWCASE_ISLAND.radius), '#333c39', '#727a71');
+    polygon(rect(0, 0, 91, 10), '#555b5e');
+    polygon(rect(SHOWCASE_PAD.x, 28.5, 5.5, 57), '#555b5e');
+    polygon(rect(SHOWCASE_PAD.x, SHOWCASE_PAD.z, SHOWCASE_PAD.width, SHOWCASE_PAD.depth), '#464955', '#b48c64');
+    polygon(rect(SHOWCASE.x, SHOWCASE.z, SHOWCASE.width, SHOWCASE.depth), '#594b43', '#9a8d80');
+    for (const room of BRAND_ROOMS) {
+      const corners = rect(room.x, room.z, room.width, room.depth);
+      const roof = corners.map((p) => ({ ...p, height: room.height }));
+      for (const edge of [1, 2]) {
+        const next = (edge + 1) % corners.length;
+        polygon([corners[edge], corners[next], roof[next], roof[edge]], '#272a31');
+      }
+      polygon(roof, room.color, '#918777');
+      polygon(rect(room.x, room.z + room.front * (room.depth / 2 + 2), 2.8, 4.2), '#ada292');
+    }
+    return image;
+  }
   for (const deck of WORLD_DECKS) polygon(outline(deck.x, deck.z, deck.radius - 1.6, -6), '#212326', '#2c2e32');
   for (const bridge of BRIDGES) {
     const center = (bridge.start + bridge.end) / 2;
@@ -132,9 +153,9 @@ export function createDistrictMap(): HTMLCanvasElement {
     height: b.floors * FLOOR_HEIGHT,
   }));
   volumes.push({ corners: rect(THEATER_SITE.x, THEATER_SITE.z, THEATER_SITE.width, THEATER_SITE.depth), height: 5.6 });
-  for (const room of [...BRAND_ROOMS, ...BAZAAR_SHOPS])
+  for (const room of BAZAAR_SHOPS)
     volumes.push({ corners: rect(room.x, room.z, room.width, room.depth), height: room.height });
-  for (const venue of [ARENA, MEETUP, SHOWCASE])
+  for (const venue of [ARENA, MEETUP])
     polygon(rect(venue.x, venue.z, venue.width, venue.depth), '#4e5459', '#9a8d80');
   volumes.push({ corners: rect(0, -0.2, 18, 11.65), height: 4.2 });
   for (const b of BLOCKS.filter((block) => block.h >= 30 || ['fountain', 'planter'].includes(block.material)))
@@ -178,7 +199,7 @@ export function createDistrictMap(): HTMLCanvasElement {
   ctx.lineJoin = 'round';
   ctx.lineWidth = 4;
   for (const [label, x, z] of [
-    ['BRAND SHOWCASE ISLAND', 0, -284],
+    ['AIRPORT ISLAND', 0, -284],
     ['UNION AIRPORT', 12, -228],
     ['MEETUP ISLAND', 221, -31],
     ['THE CLOUD TABLE', 223, 24],

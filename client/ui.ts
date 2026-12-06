@@ -2,7 +2,8 @@ import { browserStorage } from './storage.ts';
 import { ACCOUNT_USERNAME_MAX, ACCOUNT_USERNAME_MIN } from '../shared/account-name.ts';
 import { ACCOUNT_PASSWORD_MIN } from '../shared/catalog.ts';
 import { canEnterHouse } from '../shared/map.ts';
-import { MAP_ASPECT, MAP_RADIUS, mapHeading, mapPosition } from './district-map.ts';
+import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, mapHeading, mapPosition } from './district-map.ts';
+import { onShowcase } from '../shared/showcase.ts';
 import { DistrictAtlas } from './atlas.ts';
 import { districtDollars, insightsFrame, updateDistrictInsights } from './district-insights.ts';
 import type { StudioView } from '../shared/vibe-studio.ts';
@@ -85,6 +86,7 @@ export class UI {
   };
   private lastVoiceKey = '';
   private atlas?: HTMLCanvasElement;
+  private showcaseMap?: HTMLCanvasElement;
   private atlasView?: DistrictAtlas;
   private houseId?: string;
   private houseOccupant?: string;
@@ -102,7 +104,7 @@ export class UI {
   onDroneView: () => void = () => {};
   private droneAvailable = false;
   private lastMinimap = '';
-  onMapImage?: () => HTMLCanvasElement;
+  onMapImage?: (upper?: boolean) => HTMLCanvasElement;
   private menuOpener?: HTMLElement;
   onVoice: (command: 'mic' | 'deafen' | 'mute', id?: string) => void = () => {};
   onConnect: (name: string, password: string, account?: boolean) => void = () => {};
@@ -1223,7 +1225,8 @@ export class UI {
       '</section>';
   }
 
-  private mapImage(): HTMLCanvasElement | undefined {
+  private mapImage(upper = false): HTMLCanvasElement | undefined {
+    if (upper) return this.showcaseMap ??= this.onMapImage?.(true);
     this.atlas ??= this.onMapImage?.();
     return this.atlas;
   }
@@ -1239,9 +1242,10 @@ export class UI {
     const p = this.player;
     if (!p) return;
     this.atlasView?.update(p);
-    const atlas = this.mapImage();
+    const upper = onShowcase(p.x, p.y, p.z);
+    const atlas = this.mapImage(upper);
     if (!atlas) return;
-    const key = [Math.round(p.x * 4), Math.round(p.z * 4), Math.round(p.yaw * 80)].join(':');
+    const key = [upper, Math.round(p.x * 4), Math.round(p.z * 4), Math.round(p.yaw * 80)].join(':');
     if (key === this.lastMinimap) return;
     this.lastMinimap = key;
     const canvas = this.el('minimap') as HTMLCanvasElement;
@@ -1249,9 +1253,9 @@ export class UI {
     const size = canvas.width;
     const half = size / 2;
     const pixelsPerMetre = size / 66;
-    const scaledSize = 2 * MAP_RADIUS * pixelsPerMetre;
+    const scaledSize = 2 * (upper ? SHOWCASE_MAP_RADIUS : MAP_RADIUS) * pixelsPerMetre;
     const scaledHeight = scaledSize / MAP_ASPECT;
-    const projected = mapPosition(p.x, p.z);
+    const projected = mapPosition(p.x, p.z, 0, upper);
     ctx.fillStyle = '#191a1c';
     ctx.fillRect(0, 0, size, size);
     ctx.drawImage(

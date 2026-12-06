@@ -9,15 +9,17 @@ import {
   ISLAND_VENUES,
   MEETUP_STALLS,
   SHOWCASE,
+  atVenue,
 } from '../shared/island-venues.ts';
 import { HOUSES, VIBE_BLOCKS, insideBuilding } from '../shared/map.ts';
 import { movePlayer, idleInput } from '../shared/movement.ts';
 import { deckAt } from '../shared/sky-district.ts';
 import type { GameEvent } from '../shared/types.ts';
+import { onShowcase } from '../shared/showcase.ts';
 
 test('ten independent brand rooms and the island service roads fit their decks', () => {
   const footprints = [
-    ...ISLAND_VENUES.map(({ x, z, width, depth }) => [x, z, width, depth]),
+    ...ISLAND_VENUES.filter((venue) => !('y' in venue)).map(({ x, z, width, depth }) => [x, z, width, depth]),
     ...ISLAND_STREETS,
   ];
   for (const [x, z, width, depth] of footprints) {
@@ -29,8 +31,13 @@ test('ten independent brand rooms and the island service roads fit their decks',
   }
   assert.equal(new Set(BRAND_ROOMS.map(({ id }) => id)).size, 10);
   assert.equal(new Set(BRAND_ROOMS.map(({ url }) => url)).size, 10);
-  for (const { x, z, depth, front, name } of BRAND_ROOMS) {
-    const visitor = { x, y: 0, z: z + (depth / 2 + 0.9) * front, vy: 0, grounded: true };
+  assert.equal(new Set(BRAND_ROOMS.map(({ width, depth, height }) => `${width},${depth},${height}`)).size, 10);
+  for (const room of BRAND_ROOMS) {
+    const { x, y, z, width, depth, front, name } = room;
+    for (const side of [-1, 1]) for (const end of [-1, 1])
+      assert.ok(onShowcase(x + side * width / 2, y, z + end * depth / 2, 0.8), name + ' footprint');
+    assert.equal(atVenue({ x, y: 0, z }, room), false);
+    const visitor = { x, y, z: z + (depth / 2 + 0.9) * front, vy: 0, grounded: true };
     const input = { ...idleInput(), forward: 1, yaw: front === 1 ? 0 : Math.PI };
     assert.equal(insideBuilding(visitor), false);
     for (let frame = 0; frame < 30; frame++) movePlayer(visitor, input, 1 / 30, VIBE_BLOCKS, true);
@@ -129,8 +136,8 @@ test('only the local admin can schedule a showcase video, audio and image', () =
   game.onEvent = (event) => {
     if (event.type === 'island-state') count = event.slides.length;
   };
-  Object.assign(admin, { x: SHOWCASE.x, y: 0, z: SHOWCASE.z, admin: true });
-  Object.assign(viewer, { x: SHOWCASE.x, y: 0, z: SHOWCASE.z });
+  Object.assign(admin, { x: SHOWCASE.x, y: SHOWCASE.y, z: SHOWCASE.z, admin: true });
+  Object.assign(viewer, { x: SHOWCASE.x, y: SHOWCASE.y, z: SHOWCASE.z });
   const slides = [
     { kind: 'video', url: 'https://media.example.com/intro.mp4', seconds: 14 },
     { kind: 'audio', url: 'https://media.example.com/theme.ogg', seconds: 17 },

@@ -247,13 +247,14 @@ export type ClientMessage =
   | { type: 'input'; input: Input }
   | { type: 'chat'; text: string }
   | { type: 'action'; action: string; target?: string; value?: string | number | boolean }
-  | { type: 'ping'; time: number };
+  | { type: 'ping'; time: number; background?: boolean };
 export type ServerMessage =
   | Snapshot
   | Delta
   | GameEvent
   | {
       type: 'welcome';
+      studioGenerating?: boolean;
       id: string;
       token: string;
       name: string;

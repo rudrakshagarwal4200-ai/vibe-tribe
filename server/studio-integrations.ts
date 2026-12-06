@@ -14,14 +14,68 @@ import {
 } from '../shared/vibe-studio.ts';
 import { plain, record, validPartDesign, validProposal } from './studio-data.ts';
 import { StudioError } from './vibe-studio.ts';
+import { showcaseRoom } from '../shared/showcase.ts';
 
 export const MCP_VERSION = '2025-03-26';
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent';
+const roomResponseSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'description', 'decor', 'layout'],
+  properties: {
+    title: { type: 'string' },
+    description: { type: 'string' },
+    decor: {
+      type: 'array',
+      maxItems: STUDIO_SLOTS.length,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['slot', 'kind', 'color', 'label'],
+        properties: {
+          slot: { type: 'string', enum: STUDIO_SLOTS },
+          kind: { type: 'string', enum: STUDIO_DECOR },
+          color: { type: 'string', enum: STUDIO_COLORS },
+          label: { type: 'string' },
+          app: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['kind', 'text'],
+            properties: {
+              kind: { type: 'string', enum: ['note', 'counter', 'poll'] },
+              text: { type: 'string' },
+              options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2 },
+            },
+          },
+        },
+      },
+    },
+    layout: {
+      type: 'array',
+      maxItems: STUDIO_LAYOUT_LIMIT,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['x', 'y', 'z', 'w', 'h', 'd', 'color'],
+        properties: {
+          x: { type: 'number' },
+          y: { type: 'number' },
+          z: { type: 'number' },
+          w: { type: 'number' },
+          h: { type: 'number' },
+          d: { type: 'number' },
+          color: { type: 'string' },
+        },
+      },
+    },
+  },
+};
 const credential = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-zA-Z0-9_.~+\/=-]{8,512}$/.test(value);
 
 export function studioTemplate(house?: string) {
+  const project = house ? showcaseRoom(house) : undefined;
   return {
     artSheet: STUDIO_ART_SHEET,
     pngUpload: '/api/studio/image',
@@ -29,11 +83,12 @@ export function studioTemplate(house?: string) {
     kinds: STUDIO_DECOR,
     colors: STUDIO_COLORS,
     maxProps: STUDIO_SLOTS.length,
+    ...(project ? { project: { name: project.name, description: project.description, url: project.url } } : {}),
     layout: {
       volume: house ? studioVolume(house) : undefined,
       maximumBlocks: STUDIO_LAYOUT_LIMIT,
       coordinates: 'Local metres. The centre of the building is x=0,z=0. The entrance is at positive z. x,y,z mark the centre of a solid block. w,h,d are its dimensions. Use up to two decimal places.',
-      design: 'Arrange coloured blocks anywhere inside the shell to create walls, platforms, stairs, furniture or tall features. Keep the entrance clearance empty and fit the pitched roof. Use 6-digit hex colours.',
+      design: 'Arrange coloured blocks inside the shell to create walls, platforms, stairs, furniture or tall features. Keep the entrance clearance empty and stay under the ceiling. Use 6-digit hex colours.',
       example: { x: -3, y: 0.58, z: 0, w: 4, h: 1, d: 2, color: '#735842' },
     },
     limits: { title: 48, description: 240, propLabel: 36, appText: 180, option: 30 },
@@ -220,6 +275,7 @@ async function gemini(
   prompt: string,
   template: object,
   signal: AbortSignal,
+  responseJsonSchema?: object,
 ) {
   const response = await http(
     fetcher,
@@ -231,6 +287,7 @@ async function gemini(
       generationConfig: {
         responseMimeType: 'application/json',
         maxOutputTokens: 3000,
+        ...(responseJsonSchema ? { responseJsonSchema } : {}),
       },
     },
     signal,
@@ -389,7 +446,8 @@ async function generate<T>(
     if (integration.kind === 'openai' && credential(integration.apiKey)) {
       proposal = await openai(fetcher, integration.apiKey, prompt, recipe.template, signal);
     } else if (integration.kind === 'gemini' && credential(integration.apiKey)) {
-      proposal = await gemini(fetcher, integration.apiKey, prompt, recipe.template, signal);
+      const schema = recipe.tool === 'vibe_room_proposal' ? roomResponseSchema : undefined;
+      proposal = await gemini(fetcher, integration.apiKey, prompt, recipe.template, signal, schema);
     } else if (
       integration.kind === 'mcp' &&
       typeof integration.url === 'string' &&

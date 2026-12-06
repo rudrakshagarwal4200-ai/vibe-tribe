@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import { canEnterHouse, houseContains, houseFor } from '../shared/map.ts';
+import { BRAND_ROOMS, showcaseRoom } from '../shared/showcase.ts';
+import { SHOWCASE_INTERIORS } from '../shared/showcase-interiors.ts';
+import { atVenue } from '../shared/island-venues.ts';
 import type { Player } from '../shared/types.ts';
 import {
   STUDIO_PARTS,
@@ -89,8 +92,8 @@ export class VibeStudio {
 
   private syncLayout(): void {
     if (!this.game.options.vibeTribe) return;
-    this.game.setStudioLayout(this.data.rooms.flatMap((room) =>
-      studioLayoutBoxes(room.house, room.approved?.proposal.layout ?? []),
+    this.game.setStudioLayout(this.publishedRooms().flatMap(({ house, proposal }) =>
+      studioLayoutBoxes(house, proposal.layout ?? []),
     ));
   }
 
@@ -135,13 +138,26 @@ export class VibeStudio {
     if (this.game.options.vibeTribe) this.update();
   }
 
+  private showcaseCurator(resident: string): boolean {
+    return Boolean(this.game.options.vibeTribe && this.game.options.adminProfileId === resident &&
+      [...this.game.profiles.values()].some((profile) => profile.id === resident && profile.account));
+  }
+
+  canEditRoom(resident: string, house: string): boolean {
+    return showcaseRoom(house)
+      ? this.showcaseCurator(resident)
+      : Boolean(houseFor(house) && this.game.doors.some((door) => door.id === house && door.owner === resident));
+  }
+
   private owner(resident: string, house: unknown): string {
-    if (
-      typeof house !== 'string' ||
-      !houseFor(house) ||
-      this.game.doors.find((door) => door.id === house)?.owner !== resident
-    )
+    if (typeof house !== 'string' || !this.canEditRoom(resident, house))
       throw new StudioError('Only the property owner can use this studio.');
+    return house;
+  }
+
+  private homeOwner(resident: string, target: unknown): string {
+    const house = this.owner(resident, target);
+    if (!houseFor(house)) throw new StudioError('This action requires an owned residence.');
     return house;
   }
 
@@ -154,6 +170,9 @@ export class VibeStudio {
     if (!room) {
       room = { house, owner, status: 'draft', note: '', interactions: [] };
       this.data.rooms.push(room);
+    } else if (room.owner !== owner && showcaseRoom(house)) {
+      room.owner = owner;
+      delete room.keyHash;
     }
     return room;
   }
@@ -161,7 +180,7 @@ export class VibeStudio {
   ownedDraft(resident: string, target: unknown) {
     const house = this.owner(resident, target);
     const room = this.room(house);
-    const { partDrafts: _, ...workspace } = this.workspace(resident)!;
+    const { partDrafts: _, ...workspace } = this.workspaceFor(house, resident);
     return {
       ...workspace,
       house,
@@ -172,16 +191,21 @@ export class VibeStudio {
 
   private workspace(resident: string) {
     const door = this.game.doors.find((candidate) => candidate.owner === resident && houseFor(candidate.id));
-    if (!door) return null;
-    const room = this.room(door.id);
+    return door ? this.workspaceFor(door.id, resident) : null;
+  }
+
+  private workspaceFor(house: string, resident: string) {
+    const room = this.room(house);
+    const project = showcaseRoom(house);
+    const draft = room?.draft?.proposal ?? room?.approved?.proposal ?? (project && SHOWCASE_INTERIORS[project.id]) ?? null;
     return {
-      house: door.id,
-      houseName: houseFor(door.id)!.name,
-      draft: room?.draft?.proposal ?? room?.approved?.proposal ?? null,
-      status: room?.status ?? ('draft' as const),
+      house,
+      houseName: project?.name ?? houseFor(house)!.name,
+      draft,
+      status: room?.draft ? room.status : draft ? ('approved' as const) : ('draft' as const),
       note: room?.note ?? '',
       hasImage: Boolean(room?.draft?.image ?? room?.approved?.image),
-      hasApiKey: !!room?.keyHash,
+      hasApiKey: room?.owner === resident && !!room?.keyHash,
       partDrafts: room?.partDrafts ?? [],
     };
   }
@@ -189,10 +213,11 @@ export class VibeStudio {
   private roomView(room: StudioSaveRoom, approved: boolean): StudioRoom | undefined {
     const revision = approved ? room.approved : room.draft;
     if (!revision) return undefined;
+    const project = showcaseRoom(room.house);
     return {
       house: room.house,
-      houseName: houseFor(room.house)!.name,
-      ownerName: this.game.contractName(room.owner),
+      houseName: project?.name ?? houseFor(room.house)!.name,
+      ownerName: project ? 'Brand Showcase' : this.game.contractName(room.owner),
       revision: revision.id,
       proposal: revision.proposal,
       ...(approved ? { profileUrl: `/profile.html?room=${encodeURIComponent(room.house)}` } : {}),
@@ -203,7 +228,21 @@ export class VibeStudio {
 
   published(house: string): StudioRoom | undefined {
     const room = this.room(house);
-    return room && this.roomView(room, true);
+    if (room?.approved) return this.roomView(room, true);
+    const project = this.game.options.vibeTribe && showcaseRoom(house);
+    const proposal = project && SHOWCASE_INTERIORS[project.id];
+    if (!project || !proposal) return;
+    return {
+      house, houseName: project.name, ownerName: 'Brand Showcase',
+      revision: 'showcase-starter-1', proposal, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
+    };
+  }
+
+  private publishedRooms(): StudioRoom[] {
+    const normal = this.data.rooms.flatMap((room) => showcaseRoom(room.house) ? [] : this.roomView(room, true) ?? []);
+    return this.game.options.vibeTribe
+      ? [...normal, ...BRAND_ROOMS.flatMap(({ id }) => this.published(id) ?? [])]
+      : normal;
   }
 
   image(house: string) {
@@ -223,15 +262,14 @@ export class VibeStudio {
     if (!/^vt_[a-f0-9]{64}$/.test(key)) return undefined;
     const digest = keyHash(key);
     const room = this.data.rooms.find((entry) => entry.keyHash === digest);
-    if (!room || !this.game.doors.some((door) => door.id === room.house && door.owner === room.owner)) return;
-    return { resident: room.owner, house: room.house };
+    return room && this.canEditRoom(room.owner, room.house) ? { resident: room.owner, house: room.house } : undefined;
   }
 
   view(resident: string): StudioView {
     const stock = this.data.inventory.find((entry) => entry.resident === resident);
     const rentals = this.data.rentals.filter((entry) => entry.expires > this.game.now());
     const listings = this.data.listings.flatMap((listing): StudioListing[] => {
-      const shop = this.data.rooms.find((room) => room.owner === listing.seller)?.approved?.proposal.title;
+      const shop = this.data.rooms.find((room) => room.owner === listing.seller && houseFor(room.house))?.approved?.proposal.title;
       const base = {
         id: listing.id,
         price: listing.price,
@@ -260,8 +298,9 @@ export class VibeStudio {
       return car ? [{ ...base, kind: 'car', car }] : [];
     });
     return {
-      rooms: this.data.rooms.flatMap((room) => this.roomView(room, true) ?? []),
+      rooms: this.publishedRooms(),
       owned: this.workspace(resident),
+      ...(this.showcaseCurator(resident) ? { showcase: BRAND_ROOMS.map(({ id }) => this.workspaceFor(id, resident)) } : {}),
       review: this.game.players.get(resident)?.admin
         ? this.data.rooms.flatMap((room) =>
             room.status === 'submitted' ? (this.roomView(room, false) ?? []) : [],
@@ -348,7 +387,7 @@ export class VibeStudio {
   }
 
   partGenerationTicket(resident: string, target: unknown, part: unknown, category: unknown = 'car') {
-    const house = this.owner(resident, target);
+    const house = this.homeOwner(resident, target);
     if (!validVehicleCategory(category)) throw new StudioError('Choose a vehicle category.');
     const workshop = this.data.inventory.find((entry) => entry.resident === resident)?.workshop;
     if (!validCraftPart(part) || !workshop?.guides.includes(part))
@@ -534,7 +573,7 @@ export class VibeStudio {
           break;
         }
         case 'craft-part': {
-          const house = this.owner(resident, msg.house);
+          const house = this.homeOwner(resident, msg.house);
           const design = this.room(house)?.partDrafts?.find(({ id }) => id === msg.designId);
           const workshop = this.stock(resident).workshop;
           if (!design || !workshop?.guides.includes(design.part))
@@ -550,7 +589,7 @@ export class VibeStudio {
           break;
         }
         case 'craft-car': {
-          this.owner(resident, msg.house);
+          this.homeOwner(resident, msg.house);
           const category = msg.category === undefined ? 'car' : msg.category;
           if (!validVehicleCategory(category)) throw new StudioError('Choose a vehicle category.');
           if (!plain(msg.name, 36, 1)) throw new StudioError('Enter a vehicle name of up to 36 characters.');
@@ -615,7 +654,7 @@ export class VibeStudio {
           break;
         }
         case 'list-rental': {
-          const house = this.owner(resident, msg.house);
+          const house = this.homeOwner(resident, msg.house);
           if (!integer(msg.price, 1, PRICE_CAP) || !integer(msg.days, 1, RENTAL_DAYS))
             throw new StudioError('Choose a rental price and a term of one to thirty days.');
           if (this.data.rentals.some((entry) => entry.house === house && entry.expires > this.game.now()))
@@ -678,7 +717,7 @@ export class VibeStudio {
     this.balance(resident, -listing.price);
     this.balance(listing.seller, listing.price);
     if (listing.kind === 'rental') {
-      this.owner(listing.seller, listing.house);
+      this.homeOwner(listing.seller, listing.house);
       const now = this.game.now();
       const prior = this.data.rentals.find((entry) => entry.house === listing.house);
       if (prior && prior.expires > now) throw new StudioError('This property is already rented.');
@@ -718,14 +757,15 @@ export class VibeStudio {
       typeof msg.house === 'string' && validSlot(msg.prop) ? studioPlacement(msg.house, msg.prop) : undefined;
     const room = this.room(msg.house);
     const door = this.game.doors.find((entry) => entry.id === msg.house);
+    const project = showcaseRoom(msg.house);
+    const accessible = project ? atVenue(player, project) : door &&
+      canEnterHouse(player, door, this.game.now()) && houseContains(msg.house, player);
     const app = room?.approved?.proposal.decor.find((decor) => decor.slot === msg.prop)?.app;
     if (
       !room ||
-      !door ||
       !app ||
       !placement ||
-      !canEnterHouse(player, door, this.game.now()) ||
-      !houseContains(msg.house, player) ||
+      !accessible ||
       !this.game.reachable(player, { ...placement, y: placement.y + 1.2 }, 3.5)
     )
       throw new StudioError('Stand near an approved terminal inside a property you can enter.');
@@ -767,7 +807,7 @@ export class VibeStudio {
     action: Result['action'],
     ok: boolean,
     message: string,
-    extra?: Pick<Result, 'app' | 'apiKey' | 'partDesign'>,
+    extra?: Pick<Result, 'app' | 'apiKey' | 'partDesign' | 'house'>,
   ): void {
     this.game.onEvent({ type: 'studio-result', action, ok, message, ...extra }, resident);
   }
@@ -810,7 +850,7 @@ export class VibeStudio {
             msg.action,
             true,
             apiKey ? 'Copy the studio key now. It is displayed once.' : 'Studio key revoked.',
-            { apiKey },
+            { apiKey, house },
           );
           return;
         }

@@ -1,75 +1,6 @@
 import type { Block } from './types.ts';
-
-const brands = [
-  ['colateral', 'CoLateral', 'A shared canvas for AI-built tools.', 'https://colateralai.com', '#275b72'],
-  [
-    'breezedeploy',
-    'breezedeploy',
-    'Deploy a web app from a chat command.',
-    'https://breezedeploy.dev',
-    '#24726c',
-  ],
-  [
-    'tommyyipxyz',
-    'TOMMYYIPXYZ',
-    'Watch Tommy build with AI live on YouTube.',
-    'https://www.youtube.com/@TOMMYYIPXYZ',
-    '#a3374b',
-  ],
-  [
-    'vital',
-    'VITAL',
-    'Track workouts, food and water together.',
-    'https://vital-web-sigma.vercel.app',
-    '#3c683e',
-  ],
-  [
-    'dollarvibeclub',
-    'DollarVibeClub',
-    'A virtual square for the Vibe Club community.',
-    'https://dollarvibeclub.com',
-    '#845c24',
-  ],
-  [
-    'b2g-pomodoro',
-    'B2G Pomodoro',
-    'A focus timer set in painted scenery.',
-    'https://b2gpomodoro.me',
-    '#8b4b31',
-  ],
-  [
-    'novafront',
-    'NovaFront',
-    'Portfolio sites and bookings for freelancers.',
-    'https://novafront.cc',
-    '#433e7b',
-  ],
-  ['hey-quad', 'Hey Quad', 'Business phones with an AI receptionist.', 'https://heyquad.com', '#365d92'],
-  ['yiplabs', 'YipLabs.be', 'Hunter builds custom WordPress websites.', 'https://yiplabs.be', '#5e457c'],
-  ['vestige', 'Vestige', 'Read or hear stories of history and myth.', 'https://learnvestige.app', '#785341'],
-] as const;
-
-export const BRAND_ROOMS = brands.map(([id, name, description, url, color], index) => ({
-  id,
-  name,
-  description,
-  url,
-  color,
-  x: ((index % 5) - 2) * 13,
-  z: index < 5 ? -273 : -259,
-  front: index < 5 ? 1 : -1,
-  width: 9,
-  depth: 7,
-  height: 4.5,
-}));
-export const SHOWCASE = {
-  id: 'brand-showcase',
-  name: 'Brand Showcase',
-  x: 34,
-  z: -266,
-  width: 8,
-  depth: 9,
-} as const;
+import { BRAND_ROOMS, SHOWCASE } from './showcase.ts';
+export { BRAND_ROOMS, SHOWCASE } from './showcase.ts';
 export const ARENA = {
   id: 'tournament-ring',
   name: 'Tournament Ring',
@@ -206,6 +137,7 @@ export function validSlide(value: unknown): value is ShowcaseSlide {
 
 export function venueBox(room: {
   x: number;
+  y?: number;
   z: number;
   width: number;
   depth: number;
@@ -215,7 +147,7 @@ export function venueBox(room: {
   const { x, z, width, depth, height, front } = room;
   const wall = (x: number, y: number, z: number, w: number, h: number, d: number): Block => ({
     x,
-    y,
+    y: (room.y ?? 0) + y,
     z,
     w,
     h,
@@ -242,12 +174,12 @@ export function venueBox(room: {
 
 export function atVenue(
   position: { x: number; y: number; z: number },
-  venue: { x: number; z: number; width: number; depth: number },
+  venue: { x: number; y?: number; z: number; width: number; depth: number; height?: number },
   margin = 0,
 ): boolean {
   return (
-    position.y >= -0.3 &&
-    position.y < 5.5 &&
+    position.y >= (venue.y ?? 0) - 0.3 &&
+    position.y < (venue.y ?? 0) + (venue.height ?? 5.5) &&
     Math.abs(position.x - venue.x) <= venue.width / 2 + margin &&
     Math.abs(position.z - venue.z) <= venue.depth / 2 + margin
   );

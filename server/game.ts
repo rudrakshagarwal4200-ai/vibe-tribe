@@ -756,7 +756,7 @@ export class Game {
       this.shuttles.sync(this.economy.launchPads());
       const wasAboard = this.shuttles.aboard(id);
       const boxes = [...this.worldBlocks, ...this.activeDoors.filter((door) => !door.open).map(doorBox)];
-      const error = this.shuttles.handle(p, msg, boxes);
+      const error = this.shuttles.handle(p, msg, boxes, this.now());
       if (error) this.notice(p.id, error, 'error');
       else if (!wasAboard && this.shuttles.aboard(id)) {
         this.release(p);

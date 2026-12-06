@@ -1,4 +1,4 @@
-import { browserStorage } from './storage.ts';
+import { accountSession, browserStorage } from './storage.ts';
 import { districtPhase } from '../shared/district-clock.ts';
 import { StudioDecorScene } from './studio-decor.ts';
 import { addTownDevices, aimedTownDevice } from './town-media.ts';
@@ -241,7 +241,6 @@ let pending: Input[] = [],
   yaw = 0,
   pitch = 0,
   ping = 0,
-  lastPing = 0,
   lastInputTime = 0;
 let clockOffset = 0,
   lastFrame = performance.now(),
@@ -295,9 +294,14 @@ const shotLines: { object: THREE.Line; until: number }[] = [];
 const locked = () => document.pointerLockElement === renderer.domElement;
 const cameraInputBlocked = () => Boolean(ui.menu || ui.chatOpen || phone.isOpen || theater.isOpen ||
   mission.overridesMovement || airTravel.blocksControls || shuttle.selectorOpen || tournament.playing);
-const controlsActive = () => arrived && !cameraInputBlocked() && (locked() || fallbackActive);
+const controlsActive = () => arrived && !recovering && !cameraInputBlocked() && (locked() || fallbackActive);
 const serverNow = () => Date.now() + clockOffset;
-let accountToken: string | undefined;
+let accountToken = accountSession.get();
+let intentionallyClosed: WebSocket | undefined;
+let recovering = false;
+let reconnectAttempts = 0;
+let reconnectTimer: number | undefined;
+const reconnectDelays = [500, 1250, 2500, 5000, 10_000, 18_000, 20_000, 20_000, 20_000];
 function send(message: ClientMessage): boolean {
   if (socket?.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify(message));
@@ -324,7 +328,7 @@ function toggleDroneView(): boolean {
 }
 
 function lock(): void {
-  if (!ui.playing || cameraInputBlocked()) return;
+  if (!ui.playing || recovering || cameraInputBlocked()) return;
   const fallback = () => {
     if (ui.playing && !cameraInputBlocked()) {
       fallbackActive = true;
@@ -407,6 +411,10 @@ async function refreshStatus(): Promise<void> {
     const status = await response.json();
     ui.serverName = status.name;
     ui.el('password-row').hidden = !status.password;
+    if (accountToken && !status.password && !ui.playing && !ui.accountBusy && !socket) {
+      ui.onConnect('', '', true);
+      return;
+    }
     if (!ui.playing && !ui.accountBusy && socket?.readyState !== WebSocket.CONNECTING)
       ui.status(`${status.players} residents online · Join the city`);
   } catch {
@@ -415,8 +423,13 @@ async function refreshStatus(): Promise<void> {
 }
 void refreshStatus();
 async function leaveSession(): Promise<void> {
+  window.clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  reconnectAttempts = 0;
+  recovering = false;
   if (!socket || socket.readyState === WebSocket.CLOSED) return;
   const ws = socket;
+  intentionallyClosed = ws;
   const closed = new Promise<void>((done) => ws.addEventListener('close', () => done(), { once: true }));
   ws.close();
   await closed;
@@ -436,6 +449,7 @@ ui.onAccount = async (action, username, password) => {
     if (!response.ok) throw new Error(result.error || 'Could not sign in.');
     await leaveSession();
     accountToken = result.token;
+    accountSession.set(accountToken);
     if (action === 'register' && guestToken) browserStorage.remove('token');
     ui.onConnect(result.name, ui.input('server-password').value, true);
   } catch (error) {
@@ -456,9 +470,11 @@ ui.onSignOut = async () => {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not sign out.');
-      accountToken = undefined;
     }
     await leaveSession();
+    accountToken = undefined;
+    accountSession.set();
+    if (ui.playing) ui.disconnected('Signed out. Your belongings are saved.');
     ui.username = undefined;
     ui.entryMode('login');
     ui.status('Signed out. Your belongings are saved.');
@@ -468,14 +484,21 @@ ui.onSignOut = async () => {
     ui.setAccountBusy(false);
   }
 };
-ui.onConnect = (name, password, account = false) => {
+ui.onConnect = (name, password, account = false) => connect(name, password, account, false);
+function connect(name: string, password: string, account: boolean, retry: boolean): void {
   if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) return;
-  ui.clearSession();
-  audio.init();
-  void voice.prepare();
-  audio.setVolume(ui.settings.volume);
-  ui.status('Joining the district…', true);
-  if (!account) browserStorage.set('name', name);
+  if (!retry) {
+    ui.clearSession();
+    audio.init();
+    void voice.prepare();
+    audio.setVolume(ui.settings.volume);
+    ui.status('Joining the district…', true);
+    if (!account) {
+      accountToken = undefined;
+      accountSession.set();
+      browserStorage.set('name', name);
+    }
+  }
   seq = 0;
   pending = [];
   myId = '';
@@ -487,6 +510,7 @@ ui.onConnect = (name, password, account = false) => {
     `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`,
   ));
   let rejection = '';
+  let welcomed = false;
   ws.addEventListener('open', () =>
     send({
       type: 'join',
@@ -511,6 +535,9 @@ ui.onConnect = (name, password, account = false) => {
         return;
       }
       myId = msg.id;
+      welcomed = true;
+      reconnectAttempts = 0;
+      recovering = false;
       phone.setNumber(msg.phoneNumber);
       ui.setHouseRequests([]);
       voice.connect(msg.id, msg.voiceTicket);
@@ -518,20 +545,26 @@ ui.onConnect = (name, password, account = false) => {
       ui.setAdmin(msg.admin === true && !!msg.username);
       if (msg.username) {
         accountToken = msg.token;
+        accountSession.set(accountToken);
       } else {
         browserStorage.set('token', msg.token);
         browserStorage.set('name', msg.name);
       }
       ui.setAccountBusy(false);
       ui.serverName = msg.serverName;
-      ui.connected();
-      connectedAt = performance.now();
-      yaw = pitch = 0;
-      arrived = false;
-      arrivalStart = undefined;
-      document.body.classList.remove('arriving');
-      // This asynchronous callback cannot rely on a browser user activation.
-      ui.open('pause');
+      if (!retry || !ui.playing) ui.connected();
+      if (retry) {
+        ui.notice('Connection restored.');
+        ui.studio.reconnected(msg.studioGenerating === true);
+      } else {
+        connectedAt = performance.now();
+        yaw = pitch = 0;
+        arrived = false;
+        arrivalStart = undefined;
+        document.body.classList.remove('arriving');
+        // This asynchronous callback cannot rely on a browser user activation.
+        ui.open('pause');
+      }
       send({ type: 'island', action: 'state' });
     } else if (msg.type === 'state') receiveState(msg);
     else if (msg.type === 'delta' && state) receiveState(applyDelta(state, msg));
@@ -602,9 +635,27 @@ ui.onConnect = (name, password, account = false) => {
   });
   ws.addEventListener('close', (event) => {
     if (socket !== ws) return;
-    accountToken = undefined;
     releaseControls();
     voice.disconnect();
+    const retryable = [1001, 1005, 1006, 1011, 1012, 1013].includes(event.code) ||
+      ['Heartbeat timed out', 'Join timed out'].includes(event.reason) ||
+      (retry && rejection.startsWith('This identity is already connected.'));
+    if (ws !== intentionallyClosed && (welcomed || retry) && retryable && reconnectAttempts < reconnectDelays.length) {
+      if (!recovering) ui.notice('Connection interrupted. Reconnecting…');
+      recovering = true;
+      const delay = reconnectDelays[reconnectAttempts++];
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect(name, password, account, true);
+      }, delay);
+      return;
+    }
+    recovering = false;
+    reconnectAttempts = 0;
+    if (event.reason === 'Session ended' || rejection.startsWith('Your account session expired.')) {
+      accountToken = undefined;
+      accountSession.set();
+    }
     tournament.receive({ type: 'tournament-state', phase: 'idle' });
     ui.venues.reset();
     ui.meetupGroup = null;
@@ -641,7 +692,12 @@ ui.onConnect = (name, password, account = false) => {
   ws.addEventListener('error', () => {
     rejection ||= 'Could not reach the server. Check the address and try again.';
   });
-};
+}
+
+function heartbeat(): void {
+  if (myId) send({ type: 'ping', time: Date.now(), background: document.hidden });
+}
+window.setInterval(heartbeat, 5000);
 function entityBox(e: Entity): Box {
   const [w, h, d] = entitySize(e.kind),
     m = new THREE.Matrix4().makeRotationFromQuaternion(
@@ -1040,7 +1096,7 @@ document.addEventListener('mousemove', (event) => {
 document.addEventListener('pointerlockchange', () => {
   if (locked()) {
     // A request made while resuming can resolve after a menu has already opened.
-    if (!ui.playing || cameraInputBlocked()) {
+    if (!ui.playing || recovering || cameraInputBlocked()) {
       document.exitPointerLock();
       return;
     }
@@ -1134,6 +1190,7 @@ window.addEventListener('pagehide', () => {
   theater.reset();
 });
 document.addEventListener('visibilitychange', () => {
+  heartbeat();
   if (document.hidden) releaseControls();
 });
 window.addEventListener('resize', () => {
@@ -1217,7 +1274,7 @@ function frame(now: number): void {
   elapsed += dt;
   accumulator = Math.min(accumulator + dt, 0.12);
   hudTimer += dt;
-  if (me && state && ui.playing) {
+  if (me && state && ui.playing && !recovering) {
     const boxes = colliders();
     const beforeX = predicted.x;
     const beforeZ = predicted.z;
@@ -1230,10 +1287,6 @@ function frame(now: number): void {
       if (!me.deadUntil && !me.arrestedUntil && !shuttle.riding) predictMovement(input, boxes);
       pending.push(input);
       if (pending.length > 90) pending.shift();
-    }
-    if (Date.now() - lastPing > 3000) {
-      lastPing = Date.now();
-      send({ type: 'ping', time: lastPing });
     }
     if (mouseDown && WEAPONS[me.weapon].damage && now >= nextFire) {
       action('primary');

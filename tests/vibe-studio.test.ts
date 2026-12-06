@@ -88,7 +88,7 @@ test('studio enforces ownership and keeps the approved revision public through l
   assert.equal(send(admin.id, draft)?.ok, false);
   assert.equal(send(resident.id, { ...draft, proposal: { ...studioFixture, execute: 'hello' } })?.ok, false);
   assert.equal(send(resident.id, draft)?.ok, true);
-  assert.equal(game.studio.view(customer.id).rooms.length, 0);
+  assert.equal(game.studio.view(customer.id).rooms.some((room) => room.house === house), false);
   assert.equal(game.studio.view(admin.id).review.length, 0);
   assert.equal(send(resident.id, { action: 'submit', house })?.ok, true);
   const original = game.studio.view(admin.id).review[0];
@@ -114,7 +114,7 @@ test('studio enforces ownership and keeps the approved revision public through l
     send(resident.id, { ...draft, proposal: { ...studioFixture, title: 'Private revision' } })?.ok,
     true,
   );
-  assert.equal(game.studio.view(customer.id).rooms[0].proposal.title, studioFixture.title);
+  assert.equal(game.studio.view(customer.id).rooms.find((room) => room.house === house)?.proposal.title, studioFixture.title);
   assert.equal(send(resident.id, { action: 'submit', house })?.ok, true);
   assert.equal(
     send(admin.id, { action: 'review', house, revision: original.revision, approve: true })?.ok,

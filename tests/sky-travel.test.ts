@@ -8,6 +8,7 @@ import { applyDelta, makeDelta } from '../shared/replication.ts';
 import { driveVehicle, vehicleFits } from '../shared/road-vehicle.ts';
 import { worldDeckContains } from '../shared/sky-district.ts';
 import { findLanding, SHUTTLE_SPEED, SHUTTLE_STOPS, shuttleHome } from '../shared/shuttle.ts';
+import { SHOWCASE_SHUTTLE } from '../shared/showcase.ts';
 
 test('purchased shuttle travels continuously and lands its real rider outside', () => {
   let now = 100_000;
@@ -91,7 +92,7 @@ test('public replication separates installed pads from usable shuttles and saves
   };
   tick();
   assert.deepEqual(game.snapshot().launchPads, [{ house, owner: player.id }]);
-  assert.deepEqual(game.snapshot().shuttles, []);
+  assert.deepEqual(game.snapshot().shuttles?.filter(({ house }) => house !== SHOWCASE_SHUTTLE), []);
 
   game.economy.export().residents[0].products.push('shuttle');
   Object.assign(player, { x: -112, y: 0, z: 22, grounded: true });

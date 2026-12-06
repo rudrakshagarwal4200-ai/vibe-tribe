@@ -16,7 +16,7 @@ import { StudioError } from './vibe-studio.ts';
 import { PROTOCOL, VERSION, TICK_RATE, SNAPSHOT_RATE } from '../shared/catalog.ts';
 import { makeDelta } from '../shared/replication.ts';
 import type { ClientMessage, Snapshot } from '../shared/types.ts';
-import { STUDIO_ART_SHEET, type StudioClientMessage } from '../shared/vibe-studio.ts';
+import { STUDIO_ART_SHEET, type StudioClientMessage, type StudioServerMessage } from '../shared/vibe-studio.ts';
 
 // Bindings are generated; secret presence is optional at runtime and always checked.
 type WorldEnv = Env & {
@@ -53,16 +53,24 @@ function allowedOrigin(request: Request, origins: string): boolean {
 }
 interface Session {
   id?: string;
+  tokenHash?: string;
   ip: string;
   count: number;
   window: number;
   lastSeen: number;
+  background?: boolean;
   needsFull: boolean;
   outbound: number;
   outboundAt: number;
-  studioAttempt?: number;
-  studioRequest?: AbortController;
   timeout: ReturnType<typeof setTimeout>;
+}
+
+type StudioResult = Extract<StudioServerMessage, { type: 'studio-result' }>;
+interface StudioRun {
+  tokenHash: string;
+  started: number;
+  controller?: AbortController;
+  outcome?: StudioResult;
 }
 
 export class World extends DurableObject<WorldEnv> {
@@ -77,6 +85,7 @@ export class World extends DurableObject<WorldEnv> {
   private moderationRequests = 0;
   private studioRequests = 0;
   private studioGeneration = 0;
+  private studioRuns = new Map<string, StudioRun>();
   private sessions = new Map<WebSocket, Session>();
   private joinRate = new JoinRate();
   private voiceRate = new JoinRate();
@@ -158,7 +167,6 @@ export class World extends DurableObject<WorldEnv> {
     const session = this.sessions.get(ws);
     if (!session) return;
     this.sessions.delete(ws);
-    session.studioRequest?.abort();
     clearTimeout(session.timeout);
     if (session.id) {
       this.observations.left(session.id, reason);
@@ -180,6 +188,8 @@ export class World extends DurableObject<WorldEnv> {
     }
   }
   private disconnect(id: string, reason: string, removeOwned = true) {
+    this.studioRuns.get(id)?.controller?.abort();
+    this.studioRuns.delete(id);
     for (const [ws, session] of this.sessions)
       if (session.id === id) {
         this.send(ws, { type: 'notice', text: reason, tone: 'error' });
@@ -238,8 +248,13 @@ export class World extends DurableObject<WorldEnv> {
       this.joinRate.prune();
       this.voiceRate.prune();
       const now = Date.now();
-      for (const [ws, s] of this.sessions)
-        if (now - s.lastSeen > 30_000) this.closeGame(ws, 1008, 'Heartbeat timed out');
+      for (const [ws, s] of this.sessions) {
+        // A hidden browser tab may only run its timer once a minute.
+        const idleLimit = this.game.options.vibeTribe && s.background ? 95_000 : 30_000;
+        if (now - s.lastSeen > idleLimit) this.closeGame(ws, 1008, 'Heartbeat timed out');
+      }
+      for (const [resident, run] of this.studioRuns)
+        if (!run.controller && now - run.started > 120_000) this.studioRuns.delete(resident);
       this.sample();
       this.ctx.waitUntil(this.observations.flush());
     }, 3000);
@@ -285,7 +300,7 @@ export class World extends DurableObject<WorldEnv> {
     for (const [ws, session] of this.sessions)
       if (session.id && ws.readyState === 1) {
         // Workers exposes no bufferedAmount. Bound unacknowledged delivery using the existing
-        // client's regular input/ping traffic; stop sending after 5s silence, disconnect at 30s.
+        // Stop replication while the client is quiet. Allow throttled background timers to send heartbeats.
         // This is a liveness bound, not a measurement of the network's outbound queue.
         if (Date.now() - session.lastSeen > 5000) {
           session.needsFull = true;
@@ -369,6 +384,9 @@ export class World extends DurableObject<WorldEnv> {
             throw new Error('This identity is banned from the server.');
           }
           session.id = joined.player.id;
+          session.tokenHash = profileForToken(this.game, joined.token)?.tokenHash;
+          const previousRun = this.studioRuns.get(session.id);
+          const run = previousRun?.tokenHash === session.tokenHash ? previousRun : undefined;
           const phoneNumber = this.game.options.vibeTribe ? this.game.phone.connect(session.id) : undefined;
           clearTimeout(session.timeout);
           this.observations.joined(joined.player, joined.returning);
@@ -384,11 +402,16 @@ export class World extends DurableObject<WorldEnv> {
             phoneNumber,
             voiceTicket: this.voice.register(session.id),
             username: profileForToken(this.game, joined.token)?.account?.username,
+            ...(run?.controller ? { studioGenerating: true } : {}),
             ...(joined.player.admin ? { admin: true } : {}),
           });
           this.game.sendHouseRequests(session.id);
           if (this.game.options.vibeTribe) {
             this.game.studio.send(session.id);
+            if (run?.outcome && Date.now() - run.started < 120_000) {
+              this.send(ws, run.outcome);
+              run.outcome = undefined;
+            }
             this.game.economy.send(session.id);
           }
           this.send(ws, {
@@ -404,11 +427,12 @@ export class World extends DurableObject<WorldEnv> {
       }
       if (!session.id) return;
       if (msg.type === 'ping' && Number.isFinite(msg.time)) {
+        session.background = msg.background === true;
         this.send(ws, { type: 'pong', time: msg.time });
         return;
       }
       if (msg.type === 'studio' && (msg.action === 'generate' || msg.action === 'generate-part')) {
-        if (this.game.options.vibeTribe) this.ctx.waitUntil(this.generateStudio(ws, session, msg));
+        if (this.game.options.vibeTribe) this.ctx.waitUntil(this.generateStudio(session, msg));
         return;
       }
       this.game.handle(session.id, msg);
@@ -417,12 +441,14 @@ export class World extends DurableObject<WorldEnv> {
     ws.addEventListener('error', () => this.closeGame(ws, 1011, 'Connection failed'));
   }
 
-  private async generateStudio(ws: WebSocket, session: Session, msg: Extract<StudioClientMessage, { action: 'generate' | 'generate-part' }>) {
-    const resident = session.id!;
+  private async generateStudio(session: Session, msg: Extract<StudioClientMessage, { action: 'generate' | 'generate-part' }>) {
+    const { id: resident, tokenHash } = session;
+    if (!resident || !tokenHash) return;
     const now = Date.now();
-    const stillJoined = () => this.sessions.get(ws) === session && session.id === resident;
-    const studio = this.game.studio;
-    if (session.studioRequest || this.studioGeneration >= 4 || (session.studioAttempt ?? 0) > now - 15_000) {
+    const game = this.game;
+    const studio = game.studio;
+    const previous = this.studioRuns.get(resident);
+    if (previous?.controller || this.studioGeneration >= 4 || (previous?.started ?? 0) > now - 15_000) {
       studio.result(resident, msg.action, false, 'Wait before requesting another generation.');
       return;
     }
@@ -436,27 +462,38 @@ export class World extends DurableObject<WorldEnv> {
       return;
     }
     const controller = new AbortController();
-    session.studioAttempt = now;
-    session.studioRequest = controller;
+    const run: StudioRun = { tokenHash, started: now, controller };
+    this.studioRuns.set(resident, run);
+    const stillAuthorized = () => this.game === game && this.studioRuns.get(resident) === run &&
+      game.profiles.get(tokenHash)?.id === resident && !this.moderation.banned(resident);
+    const report = (ok: boolean, message: string, partDesign?: StudioResult['partDesign']) => {
+      const outcome: StudioResult = { type: 'studio-result', action: msg.action, ok, message, house: ticket.house, partDesign };
+      for (const [socket, connection] of this.sessions) {
+        if (connection.id !== resident || connection.tokenHash !== tokenHash) continue;
+        this.send(socket, outcome);
+        return;
+      }
+      run.outcome = outcome;
+    };
     this.studioGeneration++;
     try {
       const args = [msg.integration, msg.prompt, this.env.STUDIO_MCP_ENDPOINTS ?? '', fetch, controller.signal] as const;
       if (partTicket) {
         const { part, category } = partTicket;
         const design = await generateStudioPart(part, ...args, category);
-        if (!stillJoined()) return;
+        if (!stillAuthorized()) return;
         const partDesign = studio.savePartDesign(resident, ticket.house, part, design, category);
-        studio.result(resident, msg.action, true, 'Component design saved to your workshop.', { partDesign });
+        report(true, 'Component design saved to your workshop.', partDesign);
       } else {
         const proposal = await generateStudioProposal(...args, ticket.house);
-        if (!stillJoined()) return;
+        if (!stillAuthorized()) return;
         studio.saveDraft(resident, ticket.house, proposal, { expectedVersion: ticket.version, forReview: true });
-        studio.result(resident, msg.action, true, 'Private draft sent for administrator review.');
+        report(true, 'Private draft sent for administrator review.');
       }
     } catch (error) {
-      if (stillJoined()) studio.result(resident, msg.action, false, error instanceof StudioError ? error.message : 'Studio generation failed.');
+      if (stillAuthorized()) report(false, error instanceof StudioError ? error.message : 'Studio generation failed.');
     } finally {
-      session.studioRequest = undefined;
+      run.controller = undefined;
       this.studioGeneration--;
     }
   }
@@ -591,6 +628,7 @@ export class World extends DurableObject<WorldEnv> {
             onEvent = this.game.onEvent,
             onActivity = this.game.onActivity;
           this.game = replacement;
+          this.studioRuns.clear();
           this.game.onChat = onChat;
           this.game.onEvent = onEvent;
           this.game.onActivity = onActivity;

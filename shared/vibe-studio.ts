@@ -1,5 +1,6 @@
 import { BUILDINGS, HOUSES, houseFor, houseRoof, localBox, toWorld } from './map.ts';
 import type { Box } from './types.ts';
+import { showcaseRoom } from './showcase.ts';
 
 export const STUDIO_SLOTS = ['front-left', 'front-right', 'left-wall', 'right-wall'] as const;
 export const STUDIO_LAYOUT_LIMIT = 32;
@@ -103,6 +104,14 @@ export interface StudioLayoutPiece extends Box {
 }
 
 export function studioVolume(house: string) {
+  const exhibit = showcaseRoom(house);
+  if (exhibit) return {
+    width: exhibit.width - 0.8,
+    depth: exhibit.depth - 0.8,
+    floor: 0.05,
+    roof: { eave: exhibit.height - 0.36, rise: 0, halfDepth: exhibit.depth / 2 },
+    entrance: { x: 0, y: 1.4, z: exhibit.depth / 2 - 1.4, w: 2.8, h: 2.8, d: 2.8 },
+  };
   const building = BUILDINGS.find((candidate) => candidate.id === house);
   const index = HOUSES.findIndex((candidate) => candidate.id === house);
   if (!building || index < 0) return undefined;
@@ -133,6 +142,11 @@ export function studioLayoutFits(house: string, layout: readonly StudioLayoutPie
 }
 
 export function studioLayoutBoxes(house: string, layout: readonly StudioLayoutPiece[]) {
+  const exhibit = showcaseRoom(house);
+  if (exhibit) return layout.map(({ x, y, z, w, h, d, color }) => ({
+    x: exhibit.x + x * exhibit.front, y: exhibit.y + y, z: exhibit.z + z * exhibit.front,
+    w, h, d, material: color,
+  }));
   const building = BUILDINGS.find((candidate) => candidate.id === house);
   if (!building) return [];
   return layout.map(({ x, y, z, w, h, d, color }) => localBox(building, x, y, z, w, h, d, color));
@@ -189,6 +203,7 @@ export interface StudioRental {
 export interface StudioView {
   rooms: StudioRoom[];
   owned: StudioWorkspace | null;
+  showcase?: StudioWorkspace[];
   review: StudioRoom[];
   listings: StudioListing[];
   rentals: StudioRental[];
@@ -238,6 +253,7 @@ export type StudioServerMessage =
       ok: boolean;
       message: string;
       apiKey?: string;
+      house?: string;
       partDesign?: StudioPartDesign;
       app?:
         | { kind: 'note'; text: string }
@@ -252,6 +268,17 @@ export type StudioServerMessage =
     };
 
 export function studioPlacement(house: string, slot: StudioSlot) {
+  const exhibit = showcaseRoom(house);
+  if (exhibit) {
+    const side = slot.endsWith('left') || slot.startsWith('left') ? -1 : 1;
+    const front = slot.startsWith('front');
+    const x = side * (exhibit.width / 2 - 1.15);
+    const z = front ? exhibit.depth / 2 - 1.5 : -0.6;
+    return {
+      x: exhibit.x + x * exhibit.front, y: exhibit.y + 0.05, z: exhibit.z + z * exhibit.front,
+      rotation: (exhibit.front < 0 ? Math.PI : 0) + (front ? Math.PI : -side * Math.PI / 2),
+    };
+  }
   const building = BUILDINGS.find((candidate) => candidate.id === house);
   if (!building || !houseFor(house)) return undefined;
   const side = slot.endsWith('left') || slot.startsWith('left') ? -1 : 1;

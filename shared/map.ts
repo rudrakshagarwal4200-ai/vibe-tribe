@@ -709,6 +709,7 @@ for (const b of BUILDINGS) {
 export const VIBE_BLOCKS = [
   ...BLOCKS.filter((block) => !legacyHouseBlocks.has(block)),
   ...houseShells,
+  ...SHOWCASE_FLOORS,
   ...[...BRAND_ROOMS, ...BAZAAR_SHOPS].flatMap(venueBox),
 ];
 export const VIBE_ROOMS = ROOMS.filter(({ building }) => !houseFor(building));
@@ -731,7 +732,7 @@ export function getStaticColliders(doors: Door[]): Box[] {
   return [...VIBE_BLOCKS, ...doors.filter((d) => !d.open && isVibeDoor(d)).map(doorBox)];
 }
 export function insideBuilding(position: Vec3): boolean {
-  return [...BRAND_ROOMS, ...BAZAAR_SHOPS].some((room) => position.y < room.height && atVenue(position, room)) || BUILDINGS.some((b) => {
+  return [...BRAND_ROOMS, ...BAZAAR_SHOPS].some((room) => atVenue(position, room)) || BUILDINGS.some((b) => {
     const side = Math.abs(Math.sin(b.rotation)) > 0.5;
     return (
       Math.abs(position.x - b.x) < (side ? b.d : b.w) / 2 &&
@@ -744,6 +745,7 @@ export function insideBuilding(position: Vec3): boolean {
 export function districtAt(x: number, z: number, y = 0): string {
   const venue = ISLAND_VENUES.find((place) => atVenue({ x, y, z }, place));
   if (venue) return venue.name;
+  if (onShowcase(x, y, z)) return SHOWCASE_ISLAND.name;
   const room = VIBE_ROOMS.find(
     ({ box }) =>
       Math.abs(x - box.x) < box.w / 2 &&
@@ -778,3 +780,4 @@ export function districtAt(x: number, z: number, y = 0): string {
 }
 import { THEATER_SITE } from './theater.ts';
 import { BRAND_ROOMS, BAZAAR_SHOPS, ISLAND_VENUES, atVenue, venueBox } from './island-venues.ts';
+import { onShowcase, SHOWCASE_FLOORS, SHOWCASE_ISLAND } from './showcase.ts';

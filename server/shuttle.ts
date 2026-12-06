@@ -12,6 +12,7 @@ import {
 } from '../shared/shuttle.ts';
 import { insideBuilding } from '../shared/map.ts';
 import type { Box, Player, Vec3 } from '../shared/types.ts';
+import { ShowcaseShuttle } from './showcase-shuttle.ts';
 
 interface Craft {
   view: ShuttleView;
@@ -27,6 +28,7 @@ const READY_MS = 90_000;
 
 export class ShuttleFleet {
   private craft = new Map<string, Craft>();
+  private showcase = new ShowcaseShuttle();
 
   sync(permits: readonly ShuttlePermit[]): void {
     const active = new Map(permits.map((permit) => [permit.owner, permit.house]));
@@ -52,26 +54,32 @@ export class ShuttleFleet {
   }
 
   views(): ShuttleView[] {
-    return [...this.craft.values()].map(({ view }) => ({ ...view }));
+    return [...[...this.craft.values()].map(({ view }) => ({ ...view })), this.showcase.state()];
   }
 
   aboard(id: string): boolean {
-    return !!this.craft.get(id)?.rider;
+    return this.showcase.riders.has(id) || !!this.craft.get(id)?.rider;
   }
 
   safePosition(id: string): Vec3 | undefined {
-    return this.craft.get(id)?.safePosition;
+    return this.showcase.riders.has(id) ? this.showcase.safePosition() : this.craft.get(id)?.safePosition;
   }
 
   disconnect(id: string): void {
+    this.showcase.riders.delete(id);
     const craft = this.craft.get(id);
     if (!craft) return;
     if (craft.retiring) this.craft.delete(id);
     else this.returnHome(craft);
   }
 
-  handle(player: Player, message: ShuttleClientMessage, boxes: readonly Box[]): string | undefined {
+  handle(player: Player, message: ShuttleClientMessage, boxes: readonly Box[], now = Date.now()): string | undefined {
     const craft = this.craft.get(player.id);
+    if (message.action === 'showcase') {
+      if (craft?.rider) return 'Step out of your private shuttle first.';
+      return this.showcase.use(player, now);
+    }
+    if (this.showcase.riders.has(player.id)) return;
     if (!craft || craft.retiring) return 'Buy a launch pad for a house you own first.';
     if (player.deadUntil || player.arrestedUntil || player.vehicle)
       return 'Exit your vehicle and stand outdoors to use the shuttle.';
@@ -110,6 +118,7 @@ export class ShuttleFleet {
 
   step(dt: number, now: number, boxes: readonly Box[]): Set<string> {
     const carried = new Set<string>();
+    this.showcase.step(now, carried);
     for (const [owner, craft] of this.craft) {
       const { view, rider } = craft;
       if (rider) carried.add(rider.id);

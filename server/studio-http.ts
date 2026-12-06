@@ -199,14 +199,14 @@ export async function studioHttp(
   if (privateImage && request.method === 'GET') {
     const profile = profileForToken(game, token);
     const house = privateImage[1];
-    const owner = game.doors.find((door) => door.id === house)?.owner;
+    const owner = profile && game.studio.canEditRoom(profile.id, house);
     if (
       !profile ||
       !authorized(profile.id) ||
-      !(profile.id === owner || (profile.account && game.options.adminProfileId === profile.id))
+      !(owner || (profile.account && game.options.adminProfileId === profile.id))
     )
       return json({ error: 'Room art is unavailable.' }, 404);
-    return png(game.studio.draftImage(house, profile.id === owner));
+    return png(game.studio.draftImage(house, Boolean(owner)));
   }
   const auth = game.studio.keyOwner(token);
   const check = () => {

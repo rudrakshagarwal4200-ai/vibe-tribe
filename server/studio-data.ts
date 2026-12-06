@@ -19,6 +19,7 @@ import {
   type StudioVehicleCategory,
 } from '../shared/vibe-studio.ts';
 import type { Door } from '../shared/types.ts';
+import { showcaseRoom } from '../shared/showcase.ts';
 
 export const PART_CAP = 30;
 export const CAR_CAP = 16;
@@ -253,7 +254,8 @@ export function validStudioSave(
           'interactions',
           'partDrafts',
         ]) ||
-        !ownsHouse(room.house, room.owner) ||
+        !(ownsHouse(room.house, room.owner) ||
+          (typeof room.house === 'string' && showcaseRoom(room.house) && typeof room.owner === 'string' && residents.has(room.owner))) ||
         typeof room.status !== 'string' ||
         !['draft', 'submitted', 'returned', 'approved'].includes(room.status) ||
         !plain(room.note, 180) ||

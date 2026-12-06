@@ -22,3 +22,24 @@ export const browserStorage = {
     localStorage.removeItem('openrp-' + key);
   },
 };
+
+const accountSessionKey = 'vibe-tribe-tab-session';
+
+export const accountSession = {
+  get(): string | undefined {
+    try {
+      const token = sessionStorage.getItem(accountSessionKey);
+      return token && /^[a-f0-9]{64}$/.test(token) ? token : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  set(token?: string): void {
+    try {
+      if (token) sessionStorage.setItem(accountSessionKey, token);
+      else sessionStorage.removeItem(accountSessionKey);
+    } catch {
+      // The live connection can still use its in-memory token.
+    }
+  },
+};

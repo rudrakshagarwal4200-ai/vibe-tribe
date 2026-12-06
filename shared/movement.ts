@@ -1,6 +1,7 @@
 import { EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_RADIUS } from './catalog.ts';
 import { insideBuilding, MAP_BOUND } from './map.ts';
 import { WORLD_EXTENT, worldDeckContains } from './sky-district.ts';
+import { onShowcase } from './showcase.ts';
 import type { Box, Input, Motion, Vec3 } from './types.ts';
 
 export const idleInput = (): Input => ({
@@ -69,6 +70,7 @@ export function movePlayer(p: Motion, input: Input, dt: number, colliders: Box[]
   const near = colliders.filter(
     (b) => Math.abs(b.x - p.x) < b.w / 2 + 2 && Math.abs(b.z - p.z) < b.d / 2 + 2,
   );
+  const onUpperDeck = skyDistrict && onShowcase(p.x, p.y, p.z);
   for (const [axis, delta] of [
     ['x', dx],
     ['z', dz],
@@ -94,7 +96,13 @@ export function movePlayer(p: Motion, input: Input, dt: number, colliders: Box[]
       }
     const bound = skyDistrict ? WORLD_EXTENT : MAP_BOUND - 1;
     p[axis] = Math.max(-bound, Math.min(bound, p[axis]));
-    if (skyDistrict && !worldDeckContains(p.x, p.z, PLAYER_RADIUS + 0.04)) p[axis] = previous;
+    if (skyDistrict) {
+      const margin = PLAYER_RADIUS + 0.04;
+      const walkable = onUpperDeck
+        ? onShowcase(p.x, p.y, p.z, margin)
+        : worldDeckContains(p.x, p.z, margin);
+      if (!walkable) p[axis] = previous;
+    }
     if (accelerate && p[axis] !== desired) {
       if (axis === 'x') p.vx = 0;
       else p.vz = 0;

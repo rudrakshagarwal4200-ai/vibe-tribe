@@ -6,7 +6,7 @@ export const DECK_RIM_INSET = 0.58;
 export const MAINLAND = { id: 'mainland', name: 'Union District', x: 0, z: 0, radius: 135 } as const;
 
 export const ISLANDS = [
-  { id: 'airport', name: 'Brand Showcase Island', x: 0, z: -230, radius: 62 },
+  { id: 'airport', name: 'Airport Island', x: 0, z: -230, radius: 62 },
   { id: 'garden', name: 'Meetup Island', x: 210, z: 0, radius: 47 },
   { id: 'police', name: 'Tournament Island', x: -210, z: 0, radius: 44 },
   { id: 'prison', name: 'Southwatch Bazaar', x: 0, z: 211, radius: 45 },

@@ -9,6 +9,7 @@ import {
   type ShuttleView,
 } from '../shared/shuttle.ts';
 import type { Player, Vec3 } from '../shared/types.ts';
+import { SHOWCASE_SHUTTLE, SHOWCASE_STOPS, showcaseStop } from '../shared/showcase.ts';
 import './shuttle.css';
 
 interface ShuttleOptions {
@@ -127,6 +128,8 @@ export class Shuttle {
   private stops = document.createElement('select');
   private fly = document.createElement('button');
   private own?: ShuttleView;
+  private showcase?: ShuttleView;
+  private onShowcase = false;
   private position?: Vec3;
 
   constructor(
@@ -196,7 +199,7 @@ export class Shuttle {
     return !this.panel.hidden;
   }
   get riding(): boolean {
-    return this.own?.phase === 'boarded' || this.own?.phase === 'flying';
+    return this.onShowcase || this.own?.phase === 'boarded' || this.own?.phase === 'flying';
   }
 
   receive(pads: readonly ShuttlePermit[], views: readonly ShuttleView[], player: Player): void {
@@ -217,9 +220,15 @@ export class Shuttle {
     const seen = new Set<string>();
     const previousPhase = this.own?.phase;
     this.own = undefined;
+    this.showcase = undefined;
+    this.onShowcase = false;
     for (const view of views) {
       seen.add(view.owner);
       if (view.owner === player.id) this.own = view;
+      if (view.house === SHOWCASE_SHUTTLE) {
+        this.showcase = view;
+        this.onShowcase = view.riders?.includes(player.id) ?? false;
+      }
       const visual = this.visuals.get(view.owner);
       if (visual?.view.house === view.house) visual.view = view;
       else {
@@ -236,6 +245,21 @@ export class Shuttle {
 
   updateHud(player?: Vec3, visible = true): void {
     this.position = player;
+    const stop = player && showcaseStop(player);
+    if (this.showcase && (this.onShowcase || stop !== undefined)) {
+      this.dock.hidden = !visible;
+      const ready = this.showcase.phase === 'ready' || this.showcase.phase === 'boarded';
+      const here = stop !== undefined && Math.abs(SHOWCASE_STOPS[stop].y - this.showcase.y) < 0.2;
+      const title = this.onShowcase ? 'Showcase shuttle' :
+        ready && here ? 'Board showcase shuttle' : 'Call showcase shuttle';
+      const detail = this.onShowcase ? 'Travel between the island and mainland' :
+        ready && here ? `E · To ${SHOWCASE_STOPS[stop === 0 ? 1 : 0].name}` :
+        ready ? 'E · Bring the shuttle here' : 'Shuttle in transit';
+      if (this.button.textContent !== title) this.button.textContent = title;
+      if (this.status.textContent !== detail) this.status.textContent = detail;
+      this.button.disabled = this.onShowcase || !ready || (!here && this.showcase.phase === 'boarded');
+      return;
+    }
     this.dock.hidden = !this.own || !player || !visible;
     if (!this.own || !player) return;
     const { phase, destination } = this.own;
@@ -261,6 +285,7 @@ export class Shuttle {
   }
 
   activate(): boolean {
+    if (!this.dock.hidden && this.useShowcase()) return true;
     if (!this.own || this.dock.hidden) return false;
     const { phase } = this.own;
     if (phase === 'parked' || phase === 'returning') this.options.send({ type: 'shuttle', action: 'call' });
@@ -271,9 +296,16 @@ export class Shuttle {
   }
 
   board(): boolean {
+    if (this.useShowcase()) return true;
     if (this.own?.phase !== 'ready' || !this.position || !shuttleBoardRange(this.position, this.own))
       return false;
     this.options.send({ type: 'shuttle', action: 'board' });
+    return true;
+  }
+
+  private useShowcase(): boolean {
+    if (!this.showcase || !this.position || showcaseStop(this.position) === undefined) return false;
+    if (!this.onShowcase) this.options.send({ type: 'shuttle', action: 'showcase' });
     return true;
   }
 
@@ -294,12 +326,13 @@ export class Shuttle {
         rotor.rotation.y = (now / 41) * (index % 2 ? -1 : 1) + index * 0.56;
       });
       marker.visible = view.phase === 'ready' || view.phase === 'boarded';
-      if (marker.visible) marker.position.set(view.x, 0.054, view.z);
+      if (marker.visible) marker.position.set(view.x, view.y + 0.054, view.z);
     }
   }
 
   reset(): void {
-    this.own = this.position = undefined;
+    this.own = this.showcase = this.position = undefined;
+    this.onShowcase = false;
     this.dock.hidden = this.panel.hidden = true;
     for (const pad of this.pads.values()) this.scenery.remove(pad);
     this.pads.clear();

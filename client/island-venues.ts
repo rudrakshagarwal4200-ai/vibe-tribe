@@ -13,6 +13,7 @@ import {
 import type { Vec3 } from '../shared/types.ts';
 import type { AimTarget } from './ui.ts';
 import type { City } from './world.ts';
+import { addShowcaseIsland } from './showcase-island.ts';
 
 export function islandTarget(position: Vec3): AimTarget | undefined {
   const brand = BRAND_ROOMS.find((room) => atVenue(position, room));
@@ -31,7 +32,7 @@ export function islandTarget(position: Vec3): AimTarget | undefined {
   if (place) return { kind: 'island', id: place.id, title: place.name, detail: '', hint: 'E · Open' };
 }
 
-type Room = (typeof BRAND_ROOMS)[number] | (typeof BAZAAR_SHOPS)[number];
+type Room = (typeof BAZAAR_SHOPS)[number];
 function addRoom(city: City, room: Room) {
   const { x, z, width, depth, height, front, color } = room;
   const yaw = front < 0 ? Math.PI : 0;
@@ -58,7 +59,7 @@ function addRoom(city: City, room: Room) {
     '700 96px sans-serif',
   );
   label.material = new THREE.MeshBasicMaterial({ map: (label.material as THREE.MeshStandardMaterial).map });
-  const interiorLabel = 'url' in room ? new URL(room.url).hostname.replace('www.', '') : room.category;
+  const interiorLabel = room.category;
   city.sign(
     interiorLabel,
     x,
@@ -88,20 +89,12 @@ export function addIslandVenues(city: City) {
         '#b8ae8f',
       );
   }
-  for (const room of [...BRAND_ROOMS, ...BAZAAR_SHOPS]) addRoom(city, room);
-  for (const x of [-34, -18, -5, 8, 20]) {
-    city.pathLantern(x, -278);
-    city.box(x, 0.05, -266, 2.5, 0.04, 0.085, '#ba915e');
-  }
+  for (const room of BAZAAR_SHOPS) addRoom(city, room);
+  addShowcaseIsland(city);
   for (const z of [
     -251.8, -250.2, -248.6, -247, -245.4, -243.8, -242.2, -240.6, -239, -237.4, -235.8, -234.2, -232.6,
   ])
     city.box(-33, 0.047, z, 4.0, 0.008, 0.55, '#e3dbb9');
-
-  city.box(SHOWCASE.x, 0.09, SHOWCASE.z, SHOWCASE.width, 0.16, SHOWCASE.depth + 1, '#816c58');
-  city.box(SHOWCASE.x + 3, 2.52, SHOWCASE.z, 0.4, 4.95, 9.1, '#222b37');
-  city.box(SHOWCASE.x + 2.74, 4.83, SHOWCASE.z, 0.14, 0.14, 9.0, 'street-lantern');
-  city.sign('BRAND SHOWCASE', SHOWCASE.x + 2.71, 5.25, SHOWCASE.z, 8.9, 0.62, '#694331', -Math.PI / 2);
 
   city.box(ARENA.x, 0.028, ARENA.z, ARENA.width, 0.05, ARENA.depth, '#314052');
   city.box(ARENA.x, 0.075, ARENA.z, 10.4, 0.045, 8.8, '#8e4a42');

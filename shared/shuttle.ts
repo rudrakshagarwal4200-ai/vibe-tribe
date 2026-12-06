@@ -23,7 +23,7 @@ export const SHUTTLE_CLEARANCE = 2.95;
 
 export type ShuttlePhase = 'parked' | 'calling' | 'ready' | 'boarded' | 'flying' | 'returning';
 export type ShuttleClientMessage = { type: 'shuttle' } & (
-  { action: 'call' | 'board' | 'cancel' } | { action: 'choose'; destination: string }
+  { action: 'call' | 'board' | 'cancel' | 'showcase' } | { action: 'choose'; destination: string }
 );
 export interface ShuttlePermit {
   house: string;
@@ -33,6 +33,7 @@ export interface ShuttleView extends ShuttlePermit, Vec3 {
   phase: ShuttlePhase;
   heading: number;
   destination: string | null;
+  riders?: string[];
 }
 export interface ShuttleStop {
   id: string;
@@ -81,6 +82,7 @@ export function landingClear(x: number, z: number, boxes: readonly Box[]): boole
     !boxes.some(
       (box) =>
         box.y + box.h / 2 > 0.12 &&
+        box.y - box.h / 2 < SHUTTLE_ALTITUDE &&
         Math.abs(x - box.x) < box.w / 2 + radius &&
         Math.abs(z - box.z) < box.d / 2 + radius,
     )

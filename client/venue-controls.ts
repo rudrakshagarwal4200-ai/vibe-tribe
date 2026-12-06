@@ -92,14 +92,14 @@ export class VenueControls {
       new THREE.PlaneGeometry(8.5, 4.25),
       new THREE.MeshBasicMaterial({ map: this.texture, color: '#fff6e5' }),
     );
-    panel.position.set(SHOWCASE.x + 2.75, 2.52, SHOWCASE.z);
+    panel.position.set(SHOWCASE.x + 2.75, SHOWCASE.y + 2.52, SHOWCASE.z);
     panel.rotation.y = -Math.PI / 2;
     scene.add(panel);
     this.paint(BRAND_ROOMS[0]);
   }
 
   update(now: number, eye: Vec3) {
-    const near = (eye.x - SHOWCASE.x) ** 2 + (eye.z - SHOWCASE.z) ** 2 < 46 ** 2 && eye.y < 28;
+    const near = (eye.x - SHOWCASE.x) ** 2 + (eye.z - SHOWCASE.z) ** 2 < 46 ** 2 && Math.abs(eye.y - SHOWCASE.y) < 28;
     if (!near && this.slideKey) {
       this.stopMedia();
       this.slideKey = '';
@@ -149,7 +149,8 @@ export class VenueControls {
     const brand = BRAND_ROOMS.find(({ id }) => id === this.site);
     if (brand)
       return `<section class="studio-box"><h2>${safe(brand.name)}</h2><p>${safe(brand.description)}</p>
-      <a class="studio-link" href="${safe(brand.url)}" target="_blank" rel="noopener noreferrer">Open ${safe(brand.name)} ↗</a></section>`;
+      <a class="studio-link" href="${safe(brand.url)}" target="_blank" rel="noopener noreferrer">Open ${safe(brand.name)} ↗</a>
+      <a class="studio-link" href="/profile.html?room=${encodeURIComponent(brand.id)}" target="_blank" rel="noopener">Room profile ↗</a></section>`;
     const shop = BAZAAR_SHOPS.find(({ id }) => id === this.site);
     if (shop)
       return `<section class="studio-box"><h2>${safe(shop.name)}</h2><p>${safe(shop.category)}</p>

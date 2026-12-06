@@ -15,7 +15,8 @@ const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).
 
 export class RoomStudio {
   view?: StudioView;
-  private key?: string;
+  private readonly keys = new Map<string, string>();
+  private selectedWorkspace?: string;
   private generating?: Generation;
   private status = '';
   private result?: Result['app'];
@@ -26,6 +27,16 @@ export class RoomStudio {
   send: (message: StudioClientMessage) => boolean = () => false;
   sessionToken: () => string | undefined = () => undefined;
   drive: (id: string) => void = () => {};
+
+  private get workspace() {
+    return this.view?.showcase?.find(({ house }) => house === this.selectedWorkspace)
+      ?? this.view?.owned ?? this.view?.showcase?.[0];
+  }
+
+  private get key() {
+    const house = this.workspace?.house;
+    return house ? this.keys.get(house) : undefined;
+  }
 
   constructor(private readonly root: HTMLElement, escape: (value: unknown) => string) {
     this.escape = escape;
@@ -41,7 +52,19 @@ export class RoomStudio {
     });
     root.addEventListener('change', (event) => {
       const select = event.target;
-      if (!(select instanceof HTMLSelectElement) || !select.matches('[data-studio-provider]') || !select.form) return;
+      if (!(select instanceof HTMLSelectElement)) return;
+      if (select.matches('[data-studio-workspace]')) {
+        if (this.generating) {
+          select.value = this.workspace?.house ?? '';
+          return;
+        }
+        this.selectedWorkspace = select.value;
+        this.status = '';
+        this.result = undefined;
+        this.render();
+        return;
+      }
+      if (!select.matches('[data-studio-provider]') || !select.form) return;
       const remote = select.value === 'mcp';
       const panel = select.form.querySelector<HTMLElement>('[data-mcp-field]')!;
       const endpoint = panel.querySelector('input')!;
@@ -58,15 +81,17 @@ export class RoomStudio {
   receive(message: StudioServerMessage): void {
     if (message.type === 'studio-state') {
       if (JSON.stringify(this.view) === JSON.stringify(message.studio)) return;
-      if (this.view?.owned?.house !== message.studio.owned?.house || !message.studio.owned?.hasApiKey)
-        this.key = undefined;
-      if (!message.studio.owned) this.clearProviderInputs();
       this.view = message.studio;
+      const validKeys = new Set([this.view.owned, ...(this.view.showcase ?? [])]
+        .filter((workspace) => workspace?.hasApiKey).map((workspace) => workspace!.house));
+      for (const house of this.keys.keys()) if (!validKeys.has(house)) this.keys.delete(house);
+      if (!this.workspace) this.clearProviderInputs();
       this.render();
       return;
     }
-    if (message.apiKey) this.key = message.apiKey;
-    if (message.ok && message.action === 'revoke-key') this.key = undefined;
+    const house = message.house ?? this.workspace?.house;
+    if (house && message.apiKey) this.keys.set(house, message.apiKey);
+    if (house && message.ok && message.action === 'revoke-key') this.keys.delete(house);
     if (this.generating === message.action) this.generating = undefined;
     this.status = message.message;
     this.result = message.app;
@@ -77,7 +102,8 @@ export class RoomStudio {
   reset(): void {
     this.clearProviderInputs();
     this.view = undefined;
-    this.key = undefined;
+    this.keys.clear();
+    this.selectedWorkspace = undefined;
     this.generating = undefined;
     this.result = undefined;
     this.status = '';
@@ -90,6 +116,13 @@ export class RoomStudio {
       input.value = '';
   }
 
+  reconnected(generating: boolean): void {
+    if (!this.generating || generating) return;
+    this.generating = undefined;
+    this.status = 'Connection restored. Check your draft before starting another generation.';
+    this.renderFeedback();
+  }
+
   private post(message: Command): boolean {
     if (this.send(message)) return true;
     this.status = 'The district connection is unavailable. Reconnect and try again.';
@@ -100,7 +133,7 @@ export class RoomStudio {
 
   private async click(button: HTMLButtonElement): Promise<void> {
     const { studioAction, target, value } = button.dataset;
-    const house = this.view?.owned?.house;
+    const house = studioAction === 'craft-part' ? this.view?.owned?.house : this.workspace?.house;
     if (studioAction === 'drive' && target) this.drive(target);
     if (studioAction === 'category' && target && Object.hasOwn(STUDIO_VEHICLE_RECIPES, target)) {
       this.category = target as StudioVehicleCategory;
@@ -167,7 +200,8 @@ export class RoomStudio {
     const values = new FormData(form);
     const string = (name: string) => String(values.get(name) ?? '').trim();
     const number = (name: string) => Number(string(name));
-    const house = this.view?.owned?.house;
+    const workshop = ['generate-part', 'craft', 'rent'].includes(form.dataset.studioForm ?? '');
+    const house = (workshop ? this.view?.owned : this.workspace)?.house;
     switch (form.dataset.studioForm) {
       case 'draft': {
         if (!house) return;
@@ -342,7 +376,7 @@ export class RoomStudio {
 
   private studio(view: StudioView): string {
     const e = this.escape;
-    const workspace = view.owned;
+    const workspace = this.workspace;
     const proposal = workspace?.draft;
     const volume = workspace && studioVolume(workspace.house);
     const options = (values: readonly string[], chosen?: string) => values.map((value) => `<option value="${e(value)}"${value === chosen ? ' selected' : ''}>${e(label(value))}</option>`).join('');
@@ -360,7 +394,7 @@ export class RoomStudio {
       </div></details>`;
     }).join('');
     const editor = workspace ? `<details data-studio-section="editor" class="studio-box studio-disclosure"><summary>Edit manually</summary>
-      ${volume ? `<p>${volume.width.toFixed(1)} × ${volume.depth.toFixed(1)} m inside, ${(volume.roof.eave + volume.roof.rise - volume.floor).toFixed(1)} m to the ridge.</p>` : ''}
+      ${volume ? `<p>${volume.width.toFixed(1)} × ${volume.depth.toFixed(1)} m inside, ${(volume.roof.eave + volume.roof.rise - volume.floor).toFixed(1)} m of interior height.</p>` : ''}
       <form data-studio-form="draft" class="studio-form"><label>Room title<input name="title" required maxlength="48" value="${e(proposal?.title)}"></label>
       <label>About the room<textarea name="description" required maxlength="240">${e(proposal?.description)}</textarea></label>${slots}
       <details data-editor="layout"><summary>Custom 3D layout</summary><div class="studio-form">
@@ -374,13 +408,13 @@ export class RoomStudio {
       ${workspace.note ? `<p>${e(workspace.note)}</p>` : ''}
       ${proposal && workspace.status !== 'submitted' && workspace.status !== 'approved' ? '<button type="button" data-studio-action="submit">Submit for review</button>' : ''}</section>`
       : '<section data-studio-section="review-status" hidden></section>';
-    const provider = workspace ? `<section data-studio-section="provider" class="studio-box studio-build"><h3>Build with AI</h3><p class="studio-help">Generate a private room draft for the district admin to review.</p>
+    const provider = workspace ? `<section data-studio-section="provider" data-room="${e(workspace.house)}" class="studio-box studio-build"><h3>Build with AI</h3><p class="studio-help">Generate a private room draft for the district admin to review.</p>
       <form class="studio-form" data-studio-form="generate">
         ${this.connectionFields(view.mcpConfigured)}
         <label>Describe your room<textarea name="prompt" rows="3" required maxlength="1000" placeholder="Describe the space you want to build."></textarea></label>
         <button type="submit" class="primary" data-generate-submit="Generate draft">Generate draft</button></form></section>`
       : '<section data-studio-section="provider" class="studio-box"><p>Occupy a house to start building and connect an AI agent.</p></section>';
-    const agent = workspace ? `<details data-studio-section="agent" class="studio-box studio-disclosure"><summary>Connect an agent or upload artwork</summary>
+    const agent = workspace ? `<details data-studio-section="agent" data-room="${e(workspace.house)}" class="studio-box studio-disclosure"><summary>Connect an agent or upload artwork</summary>
       <p>Use this address in your Streamable HTTP client and add the room key as its Bearer token. The key lets agents read the project source and draft decorations for this house.</p>
       <p class="studio-help">Agent and artwork saves go to the admin’s review queue. The approved room stays public until a new revision is accepted.</p>
       <div class="studio-copy"><label>MCP address<input type="text" readonly value="${e(location.origin)}/api/studio/mcp"></label>
@@ -402,7 +436,11 @@ export class RoomStudio {
       <form data-studio-form="review" class="studio-actions"><input type="hidden" name="house" value="${e(room.house)}"><input type="hidden" name="revision" value="${room.revision}">
       <label>Decision<select name="decision"><option value="publish">Approve</option><option value="return">Return for changes</option></select></label>
       <label>Review note<input name="note" maxlength="180"></label><button>Save decision</button></form></article>`).join('')}</section>` : '<section data-studio-section="review" hidden></section>';
-    return `<header data-studio-section="title" class="studio-heading"><h2>Room Studio</h2>${workspace ? `<p>${e(workspace.houseName)}</p>` : ''}</header>
+    const workspaces = view.showcase?.length
+      ? `<label>Room workspace<select data-studio-workspace>${[...(view.owned ? [view.owned] : []), ...view.showcase]
+        .map((room) => `<option value="${e(room.house)}"${room.house === workspace?.house ? ' selected' : ''}>${e(room.houseName)}</option>`).join('')}</select></label>`
+      : workspace ? `<p>${e(workspace.houseName)}</p>` : '';
+    return `<header data-studio-section="title" class="studio-heading"><h2>Room Studio</h2>${workspaces}</header>
       <p data-studio-section="feedback" data-studio-status role="status"></p>${provider}${agent}${editor}${publish}${review}
       <details data-studio-section="published" class="studio-box studio-disclosure"${view.rooms.length ? '' : ' hidden'}><summary>Published rooms</summary>
       ${view.rooms.map((room) => `<a class="studio-link" href="${roomProfileLink(room.house)}" target="_blank" rel="noopener">${e(room.proposal.title)} · ${e(room.houseName)} ↗</a>`).join('')}</details>`;

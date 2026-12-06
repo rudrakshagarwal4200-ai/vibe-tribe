@@ -11,7 +11,8 @@ import { RUNWAYS, SKY_GARDENS } from '../shared/sky-district.ts';
 import { THEATER_SITE } from '../shared/theater.ts';
 import { BRAND_ROOMS, ISLAND_VENUES, BAZAAR_SHOPS } from '../shared/island-venues.ts';
 import type { Player } from '../shared/types.ts';
-import { MAP_ASPECT, MAP_RADIUS, mapHeading, mapPosition } from './district-map.ts';
+import { SHOWCASE_PAD, onShowcase } from '../shared/showcase.ts';
+import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, createDistrictMap, mapHeading, mapPosition } from './district-map.ts';
 
 const places = [
   ...BUILDINGS.map((building) => ({ ...building, name: buildingDisplayName(building) })),
@@ -20,13 +21,17 @@ const places = [
   { id: 'union-cinema', name: 'Union Cinema', x: THEATER_SITE.x, z: THEATER_SITE.z, use: 'landmark' },
   { id: 'sky-gardens', name: 'Sky Gardens', ...SKY_GARDENS, use: 'landmark' },
   { id: 'union-airfield', name: RUNWAYS[0].name, x: RUNWAYS[0].x, z: RUNWAYS[0].z, use: 'landmark' },
+  { id: 'showcase-landing', name: 'Showcase shuttle', x: SHOWCASE_PAD.x, z: SHOWCASE_PAD.z, use: 'landmark' },
+  { id: 'showcase-upper-landing', name: 'Shuttle to Union District', x: SHOWCASE_PAD.x, z: SHOWCASE_PAD.z, use: 'landmark', upper: true },
   ...ISLAND_VENUES.map((venue) => ({ ...venue, use: 'landmark' as const })),
   ...ROOMS.filter(room => room.name === 'Dental Clinic').map(room => ({
     id: 'dental-clinic', name: room.name, x: room.box.x, z: room.box.z, use: 'landmark',
   })),
 ];
-type Place = Pick<Building, 'id' | 'name' | 'x' | 'z' | 'use'> & { floors?: number };
-const pinPosition = (place: Place) => mapPosition(place.x, place.z, (place.floors ?? 0) * FLOOR_HEIGHT);
+type Place = Pick<Building, 'id' | 'name' | 'x' | 'z' | 'use'> & { floors?: number; upper?: boolean; height?: number; y?: number };
+const upstairs = (place: Place) => Boolean(place.upper || place.y);
+const pinPosition = (place: Place) => mapPosition(place.x, place.z,
+  place.height ?? (place.floors ?? 0) * FLOOR_HEIGHT, upstairs(place));
 const category = (place: Place) => {
   if (houseFor(place.id)) return 'Residences';
   if (BRAND_ROOMS.some(({ id }) => id === place.id)) return 'Brand rooms';
@@ -51,6 +56,11 @@ export class DistrictAtlas {
   private readonly detail: HTMLElement;
   private readonly positionLabel: HTMLElement;
   private readonly scaleLabel: HTMLElement;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly levels: HTMLButtonElement;
+  private upperImage?: HTMLCanvasElement;
+  private upper = false;
+  private playerUpper?: boolean;
   private readonly pins = new Map<string, HTMLButtonElement>();
   private readonly rows = new Map<string, HTMLButtonElement>();
   private player?: Player;
@@ -59,7 +69,7 @@ export class DistrictAtlas {
   private x = 0;
   private y = 0;
 
-  constructor(root: HTMLElement, image?: HTMLCanvasElement) {
+  constructor(root: HTMLElement, private readonly groundImage?: HTMLCanvasElement) {
     root.innerHTML = [
       '<section class="district-atlas" aria-label="District atlas">',
       '<div class="atlas-viewport" tabindex="0" aria-label="District map. Arrow keys pan. Plus and minus zoom.">',
@@ -80,13 +90,8 @@ export class DistrictAtlas {
     this.detail = root.querySelector('.atlas-selection')!;
     this.positionLabel = root.querySelector('.atlas-position')!;
     this.scaleLabel = root.querySelector('.atlas-scale')!;
-    const canvas = this.layer.querySelector('canvas')!;
+    this.canvas = this.layer.querySelector('canvas')!;
     this.layer.style.setProperty('--atlas-aspect', String(MAP_ASPECT));
-    if (image) {
-      canvas.width = image.width;
-      canvas.height = image.height;
-      canvas.getContext('2d')!.drawImage(image, 0, 0);
-    }
 
     places.forEach((place, i) => {
       const number = String(i + 1).padStart(2, '0');
@@ -126,10 +131,12 @@ export class DistrictAtlas {
     const zoomIn = mapButton('+', 'Zoom in');
     const zoomOut = mapButton('−', 'Zoom out');
     const fit = mapButton('Fit', 'Fit entire district');
+    this.levels = mapButton('Showcase island', 'Showcase island');
+    this.levels.addEventListener('click', () => this.setLevel(!this.upper));
     zoomIn.addEventListener('click', () => this.setZoom(this.zoom * 1.28));
     zoomOut.addEventListener('click', () => this.setZoom(this.zoom / 1.28));
     fit.addEventListener('click', () => this.setZoom(1));
-    tools.append(zoomIn, zoomOut, fit);
+    tools.append(this.levels, zoomIn, zoomOut, fit);
     this.panel.addEventListener(
       'wheel',
       (event) => {
@@ -164,18 +171,54 @@ export class DistrictAtlas {
       }
     });
     this.enableDrag();
-    this.paint();
+    this.setLevel(false);
   }
 
   update(player: Player): void {
     this.player = player;
-    this.marker.hidden = false;
-    const position = mapPosition(player.x, player.z);
+    const upper = onShowcase(player.x, player.y, player.z);
+    if (this.playerUpper !== upper) {
+      this.playerUpper = upper;
+      if (upper !== this.upper) this.setLevel(upper);
+    }
+    this.updateMarker();
+    this.positionLabel.textContent = districtAt(player.x, player.z, player.y);
+    this.updateDetail();
+  }
+
+  private updateMarker(): void {
+    const player = this.player;
+    this.marker.hidden = !player || this.playerUpper !== this.upper;
+    if (!player) return;
+    const position = mapPosition(player.x, player.z, 0, this.upper);
     this.marker.style.left = position.x * 100 + '%';
     this.marker.style.top = position.y * 100 + '%';
     this.marker.style.setProperty('--heading', mapHeading(player.yaw) + 'rad');
-    this.positionLabel.textContent = districtAt(player.x, player.z, player.y);
-    this.updateDetail();
+  }
+
+  private setLevel(upper: boolean): void {
+    this.upper = upper;
+    const image = upper ? (this.upperImage ??= createDistrictMap(true)) : this.groundImage;
+    if (image) {
+      this.canvas.width = image.width;
+      this.canvas.height = image.height;
+      this.canvas.getContext('2d')!.drawImage(image, 0, 0);
+    }
+    this.levels.textContent = upper ? 'Mainland map' : 'Showcase island';
+    this.levels.setAttribute('aria-label', this.levels.textContent);
+    for (const place of places) {
+      const display = upstairs(place) === upper ? '' : 'none';
+      this.pins.get(place.id)!.style.display = display;
+      this.rows.get(place.id)!.style.display = display;
+    }
+    if (this.selected && upstairs(this.selected) !== upper) {
+      this.pins.get(this.selected.id)?.removeAttribute('aria-current');
+      this.rows.get(this.selected.id)?.removeAttribute('aria-current');
+      this.selected = undefined;
+      this.detail.textContent = 'Choose a location to highlight it on the map.';
+    }
+    this.setZoom(1);
+    this.updateMarker();
   }
 
   private select(place: Place): void {
@@ -200,6 +243,7 @@ export class DistrictAtlas {
   private updateDetail(): void {
     if (!this.selected) return;
     const range = this.player
+      && this.playerUpper === upstairs(this.selected)
       ? Math.round(Math.hypot(this.selected.x - this.player.x, this.selected.z - this.player.z))
       : undefined;
     const description =
@@ -228,8 +272,8 @@ export class DistrictAtlas {
     this.layer.style.transform = 'translate3d(' + this.x + 'px,' + this.y + 'px,0) scale(' + this.zoom + ')';
     this.layer.style.setProperty('--pin-zoom', String(1 / this.zoom));
     this.panel.dataset.zoomed = String(this.zoom > 1);
-    const metres = this.zoom >= 2 ? 25 : 50;
-    this.scaleLabel.style.width = ((metres / (2 * MAP_RADIUS)) * width * this.zoom) + 'px';
+    const metres = this.upper ? (this.zoom >= 2 ? 5 : 10) : this.zoom >= 2 ? 25 : 50;
+    this.scaleLabel.style.width = ((metres / (2 * (this.upper ? SHOWCASE_MAP_RADIUS : MAP_RADIUS))) * width * this.zoom) + 'px';
     this.scaleLabel.textContent = metres + ' m';
   }
 
