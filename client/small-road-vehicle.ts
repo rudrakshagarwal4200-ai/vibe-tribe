@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const material = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 0.72 });
 type Point = [number, number, number];
 
-export function makeSmallRoadVehicle(scooter: boolean, color: string) {
+export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider = true) {
   const exterior = new THREE.Group();
   const paint = material(color);
   const rubber = material('#24292b');
@@ -76,7 +76,8 @@ export function makeSmallRoadVehicle(scooter: boolean, color: string) {
       mesh(new THREE.BoxGeometry(0.15, 0.028, 0.09), rubber, [side * 0.16, 0.34, 0.01]);
   }
 
-  const hipY = scooter ? 1.02 : 0.94;
+  if (withRider) {
+    const hipY = scooter ? 1.02 : 0.94;
   const ankleY = scooter ? 0.25 : 0.39;
   const torso = mesh(new THREE.CapsuleGeometry(0.14, 0.29, 3, 7), clothing, [0, hipY + 0.22, -0.16]);
   torso.rotation.x = scooter ? 0.12 : 0.38;
@@ -92,6 +93,7 @@ export function makeSmallRoadVehicle(scooter: boolean, color: string) {
     const knee: Point = [legX, (hipY + ankleY) / 2, scooter ? -0.2 : 0.105];
     tube([legX * 0.75, hipY, -0.2], knee, 0.067, trousers);
     tube(knee, [legX, ankleY, scooter ? -0.15 : 0.04], 0.053, trousers);
+  }
   }
 
   const light = mesh(new THREE.BoxGeometry(0.08, 0.06, 0.036), lamp, [0, handleY - 0.07, handleZ + 0.043]);

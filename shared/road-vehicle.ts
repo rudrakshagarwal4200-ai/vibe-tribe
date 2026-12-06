@@ -1,4 +1,5 @@
 import { worldDeckContains } from './sky-district.ts';
+import { FUEL_METRES_PER_UNIT, FULL_TANK, SHARE_BICYCLE, type RoadService } from './roadside.ts';
 import type { Box, Input, Motion } from './types.ts';
 
 export type RoadVehicleKind = 'car' | 'bike' | 'scooter';
@@ -9,6 +10,9 @@ export interface RoadVehicle {
   heading: number;
   speed: number;
   lights: boolean;
+  fuel?: number;
+  service?: RoadService;
+  towSide?: -1 | 1;
 }
 
 type PlanarMotion = Pick<Motion, 'x' | 'y' | 'z' | 'vx' | 'vy' | 'vz' | 'grounded'>;
@@ -43,7 +47,7 @@ const scooterSpec = {
 
 export function roadVehicleKind(car: string, kind?: RoadVehicleKind): RoadVehicleKind {
   if (kind) return kind;
-  if (car === 'npc-bike') return 'bike';
+  if (car === 'npc-bike' || car === SHARE_BICYCLE) return 'bike';
   if (car === 'npc-scooter') return 'scooter';
   return 'car';
 }
@@ -93,7 +97,13 @@ export function driveVehicle(
 ): void {
   const kind = roadVehicleKind(vehicle.car, vehicle.kind);
   const spec = roadVehicleSpec(kind);
-  const throttle = input.jump ? 0 : input.forward;
+  if (vehicle.service) {
+    vehicle.speed = 0;
+    position.vx = position.vy = position.vz = 0;
+    return;
+  }
+  const fuel = vehicle.fuel ?? FULL_TANK;
+  const throttle = input.jump || (kind === 'car' && fuel <= 0) ? 0 : input.forward;
   const target = throttle > 0 ? throttle * spec.speed : throttle * spec.reverse;
   const braking = input.jump || vehicle.speed * target < 0;
   const acceleration = braking ? 24 : throttle ? spec.acceleration : 5;
@@ -108,6 +118,7 @@ export function driveVehicle(
   if (vehicleFits(x, z, heading, boxes, kind)) {
     vehicle.heading = heading;
     Object.assign(position, { x, y: 0, z, vx: dx, vy: 0, vz: dz, grounded: true });
+    if (kind === 'car' && throttle) vehicle.fuel = Math.max(0, fuel - Math.abs(vehicle.speed) * dt / FUEL_METRES_PER_UNIT);
   } else {
     vehicle.speed = 0;
     position.vx = position.vy = position.vz = 0;

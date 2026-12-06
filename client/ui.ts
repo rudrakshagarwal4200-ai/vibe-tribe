@@ -43,7 +43,7 @@ const snapshotMenus = new Set(['build', 'context', 'contracts', 'jobs', 'laws', 
 
 const money = (n: number) => `$${Math.floor(n).toLocaleString('en-US')}`;
 export interface AimTarget {
-  kind: 'door' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island';
+  kind: 'door' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island' | 'bike';
   id: string;
   title: string;
   detail: string;
@@ -156,8 +156,8 @@ export class UI {
         </div>
       </section>
       <div id="hud" hidden>
-        <div class="hud-top"><div class="district-label"><span class="status-dot"></span><span id="district">Union Square</span><small>VIBE TRIBE</small></div><div class="district-top-actions"><button data-menu="market">Market</button><div id="admin-hud"></div><div class="server-chip"><span id="online">ONLINE</span><i></i><span id="ping">— ms</span></div></div></div>
-        <div id="voice-hud" class="voice-hud"><button data-menu="settings" aria-label="Voice settings"><kbd>V</kbd><span id="voice-hint">Enable microphone</span><span class="voice-meter"><i id="voice-level"></i></span></button><div id="voice-speakers" hidden></div></div>
+        <div class="hud-top"><div class="district-label"><span class="status-dot"></span><span id="district">Union Square</span><small>VIBE TRIBE</small></div><div class="district-top-actions"><span id="meme-wallet" class="meme-wallet" aria-label="0 Meme Coins"><img src="/meme-coin.png" alt="" width="22" height="22"><b>0</b></span><button data-menu="market">Market</button><div id="admin-hud"></div><div class="server-chip"><span id="online">ONLINE</span><i></i><span id="ping">— ms</span></div></div></div>
+        <div id="voice-hud" class="voice-hud"><button id="voice-hud-mic" data-action="voice-mic" aria-label="Enable microphone" disabled><kbd>V</kbd><span id="voice-hint">Enable microphone</span><span class="voice-meter"><i id="voice-level"></i></span></button><div id="voice-speakers" hidden></div></div>
         <div id="lockdown" hidden>⚠ CITY LOCKDOWN <span>Return to your property. Follow Civil Protection instructions.</span></div>
         <div id="vote-banner" hidden></div>
         <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div><div id="hitmarker" hidden>×</div>
@@ -167,12 +167,14 @@ export class UI {
           <nav class="quick-keys" aria-label="District shortcuts">
             <button class="quick-map" data-menu="map"><kbd>M</kbd> Map</button>
             <button id="hud-drone-view" type="button" data-action="drone-view" aria-keyshortcuts="K" hidden><kbd aria-hidden="true">K</kbd> Drone view</button>
-            <button data-action="phone-open"><kbd>P</kbd> Phone</button>
             <button data-menu="fov" aria-label="Adjust field of view"><kbd>F2</kbd> FOV</button>
             <button data-menu="pause"><kbd>Esc</kbd> Menu</button>
           </nav>
           <section class="weapon-hud"><div id="weapon-name">KEYS</div><div id="ammo"></div><small id="weapon-tip">LMB use · RMB lock</small></section>
         </div>
+        <button id="phone-launcher" class="phone-launcher" data-action="phone-open" aria-label="Open phone" title="Open phone">
+          <span class="phone-launcher__icon" aria-hidden="true"></span><span id="phone-unread" hidden></span>
+        </button>
         <button class="minimap-wrap" data-menu="map" aria-label="Open district map (M)" title="Open district map (M)"><canvas id="minimap" width="288" height="288" aria-hidden="true"></canvas><span>N</span><kbd>M</kbd></button>
         <div id="weapon-strip"></div><div id="chat" class="chat"><div id="chat-lines" aria-live="polite"></div><form id="chat-form" hidden><span id="chat-channel">LOCAL</span><input id="chat-input" maxlength="240" autocomplete="off" aria-label="Chat message" placeholder="Message nearby players, or /ooc for everyone"><button type="submit" aria-label="Send message">Send <kbd aria-hidden="true">↵</kbd></button></form></div>
         <div id="death" hidden></div><div id="damage" aria-hidden="true"></div>
@@ -380,6 +382,20 @@ export class UI {
   showTownDialog(message: Extract<GameEvent, { type: 'town-dialog' }>): void {
     this.townDialog = message;
     this.open('town-dialog');
+  }
+
+  setPhoneUnread(count: number): void {
+    const badge = this.el('phone-unread');
+    badge.hidden = count === 0;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    this.el('phone-launcher').setAttribute('aria-label', count ? 'Open phone · ' + count + ' unread' : 'Open phone');
+  }
+
+  setMemeCoins(count: number): void {
+    const wallet = this.el('meme-wallet');
+    wallet.querySelector('b')!.textContent = String(count);
+    wallet.setAttribute('aria-label', count + ' Meme Coins');
+    wallet.title = count + ' Meme Coins';
   }
 
   setHouseRequests(requests: HouseRequestView[]): void {
@@ -698,7 +714,8 @@ export class UI {
     if (document.getElementById('voice-hint')) this.text('voice-hint', hint);
     document.getElementById('voice-hud')?.classList.toggle('transmitting', v.talking);
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-action="voice-mic"]')) {
-      button.textContent = label;
+      if (button.id === 'voice-hud-mic') button.setAttribute('aria-label', label);
+      else button.textContent = label;
       button.disabled = !this.playing || !v.connected || v.microphone === 'unsupported';
       button.setAttribute('aria-pressed', String(v.microphone === 'ready'));
     }
@@ -913,6 +930,9 @@ export class UI {
         '</p>' +
         (this.townDialog.reward
           ? '<p class="house-badge">+' + districtDollars(this.townDialog.reward) + '</p>'
+          : '') +
+        (this.townDialog.memeReward
+          ? '<p class="meme-wallet meme-wallet--reward"><img src="/meme-coin.png" alt="" width="28" height="28"><b>+' + this.townDialog.memeReward + ' Meme Coins</b></p>'
           : '') +
         (this.townDialog.name === 'Mayor Sable' ? this.services.mayor() : '') +
         '<div class="house-actions"><button class="primary" data-action="resume">Continue</button></div>';

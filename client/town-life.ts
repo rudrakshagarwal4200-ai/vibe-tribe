@@ -4,6 +4,7 @@ import {
   TOWN_INTERACT_RADIUS,
   TOWN_NPCS,
   townNpcAimHeight,
+  townNpcActive,
   townNpcPose,
   withinTownNpcReach,
   type TownNpc,
@@ -123,6 +124,10 @@ export class TownLife {
     this.shadows.count = 0;
 
     for (const { npc, body, pieces, limbs, label } of this.visuals) {
+      if (!townNpcActive(npc, time)) {
+        label.visible = false;
+        continue;
+      }
       const pose = townNpcPose(npc, time);
       const distanceSquared = (pose.x - camera.x) ** 2 + (pose.y - camera.y) ** 2 + (pose.z - camera.z) ** 2;
       label.visible = distanceSquared < LABEL_DISTANCE_SQUARED;
@@ -130,8 +135,11 @@ export class TownLife {
 
       if (label.visible) label.position.set(pose.x, pose.y + townNpcAimHeight(npc) + 0.59, pose.z);
       const walking = Boolean(npc.patrol);
-      body.position.set(pose.x, pose.y + (walking ? 0.036 * Math.abs(Math.sin(pose.stride)) : 0), pose.z);
-      body.rotation.y = pose.heading;
+      const dancing = npc.event?.kind === 'party';
+      const beat = time / 260 + pose.x;
+      const bounce = walking ? 0.036 * Math.abs(Math.sin(pose.stride)) : dancing ? 0.09 * Math.abs(Math.sin(beat)) : 0;
+      body.position.set(pose.x, pose.y + bounce, pose.z);
+      body.rotation.y = pose.heading + (dancing ? Math.sin(beat) * 0.32 : 0);
 
       if (walking) {
         const swing = Math.sin(pose.stride);
@@ -142,6 +150,9 @@ export class TownLife {
           knee.rotation.x = 0.55 * Math.max(0, -step);
           arm.rotation.x = -0.35 * step;
         }
+      }
+      if (dancing) for (const [index, { arm }] of limbs.entries()) {
+        arm.rotation.x = -0.6 - 0.5 * Math.sin(beat + index * Math.PI);
       }
 
       body.updateMatrixWorld(true);
@@ -167,6 +178,7 @@ export class TownLife {
     let best: TownNpc | null = null;
     let bestScore = 0.78;
     for (const npc of TOWN_NPCS) {
+      if (!townNpcActive(npc, time)) continue;
       const pose = townNpcPose(npc, time);
       const dx = pose.x - from.x;
       const dz = pose.z - from.z;
@@ -271,7 +283,7 @@ function makeNpcVisual(npc: TownNpc): NpcVisual {
   }
 
   const texture = labelTexture(
-    `${npc.name} · ${npc.role}`,
+    (npc.quest === 'giver' ? '!  ' : npc.quest === 'contact' ? '◆  ' : '') + npc.name + ' · ' + npc.role,
     '#322a30',
     '#fff1ca',
     768,

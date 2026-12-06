@@ -5,6 +5,7 @@ import { validContractState } from './contracts.ts';
 import { validAccount } from './accounts.ts';
 import { validStudioSave } from './studio-data.ts';
 import { validEconomySave } from './vibe-economy.ts';
+import { validRoadFuel } from './roadside.ts';
 
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -161,6 +162,7 @@ export function validProfiles(value: unknown): value is Profile[] {
         /^[a-f0-9]{64}$/.test(p.tokenHash) &&
         integer(p.money, 0, 1e9) &&
         (p.account === undefined || validAccount(p.account)) &&
+        (p.roadFuel === undefined || validRoadFuel(p.roadFuel)) &&
         (p.character === undefined || validCharacter(p.character)),
     ) &&
     unique(value.map((p) => p.id)) &&

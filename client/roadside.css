@@ -1,0 +1,86 @@
+.gas-hud {
+  position: absolute;
+  pointer-events: auto;
+  right: max(88px, calc(env(safe-area-inset-right) + 66px));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: min(210px, calc(100vw - 112px));
+  padding: 9px 11px;
+  border: 1px solid #ffffff38;
+  border-radius: 11px;
+  background: #141b21f2;
+  color: #ffe7db;
+  font-size: 12px;
+  --gauge-color: #92d9bd;
+}
+
+.gas-hud[data-mode='low'], .gas-hud[data-mode='full'] {
+  --gauge-color: #ffba70;
+}
+
+.gas-hud[data-mode='empty'], .gas-hud[data-mode='spilling'] {
+  --gauge-color: #ff836f;
+}
+
+.gas-hud__value {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.gas-hud__value b { color: var(--gauge-color); }
+
+.gas-hud progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 5px 0;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: #ffffff20;
+  color: var(--gauge-color);
+  accent-color: var(--gauge-color);
+}
+
+.gas-hud progress::-webkit-progress-bar { background: #ffffff20; }
+.gas-hud progress::-webkit-progress-value {
+  background: var(--gauge-color);
+  transition: width 105ms linear;
+}
+
+.gas-hud p { margin: 5px 0; }
+
+.gas-hud button, .roadside-app__actions button {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #fac38c;
+  color: #25170e;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+}
+
+.gas-hud kbd, .roadside-app__actions kbd {
+  float: right;
+  padding-inline: 3px;
+  color: inherit;
+}
+
+.roadside-app h2 { margin: 3px 0 8px; }
+.roadside-app__actions { display: grid; gap: 6px; margin-top: 12px; }
+.roadside-app__actions button:disabled { opacity: 0.65; }
+
+.tow-transition {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: #0d161d;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gas-hud progress::-webkit-progress-value { transition: none; }
+}

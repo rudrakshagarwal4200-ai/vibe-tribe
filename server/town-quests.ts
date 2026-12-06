@@ -1,7 +1,8 @@
-import { townNpcFor, townNpcPose, withinTownNpcReach, type TownNpc } from '../shared/town-life.ts';
+import { townNpcActive, townNpcFor, townNpcPose, withinTownNpcReach, type TownNpc } from '../shared/town-life.ts';
 import type { Box, Player } from '../shared/types.ts';
+import { ISLAND_QUESTS, type IslandQuestId, type QuestJournal } from '../shared/quest-island.ts';
 
-type QuestId = 'civic-dispatch' | 'clinic-supplies' | 'garden-menu' | 'bridge-check';
+type QuestId = 'civic-dispatch' | 'clinic-supplies' | 'garden-menu' | 'bridge-check' | IslandQuestId;
 type QuestStage = 1 | 2 | 3;
 export type TownQuestProgress = Partial<Record<QuestId, QuestStage>>;
 
@@ -15,6 +16,7 @@ interface TownTalkResult {
   npc: TownNpc;
   text: string;
   reward: number;
+  memeReward?: number;
   progress?: TownQuestProgress;
 }
 
@@ -74,11 +76,22 @@ export function normalizeTownQuestProgress(saved: unknown): TownQuestProgress {
   if (!saved || typeof saved !== 'object') return progress;
 
   const record = saved as Record<string, unknown>;
-  for (const { id } of QUESTS) {
+  for (const { id } of [...QUESTS, ...ISLAND_QUESTS]) {
     const stage = record[id];
     if (stage === 1 || stage === 2 || stage === 3) progress[id] = stage;
   }
   return progress;
+}
+
+export function questJournal(progress: TownQuestProgress | undefined): QuestJournal {
+  const journal: QuestJournal = { type: 'quest-journal', coins: 0, stages: {} };
+  for (const { id, reward } of ISLAND_QUESTS) {
+    if (progress?.[id] === 3) {
+      journal.stages[id] = 3;
+      journal.coins += reward;
+    } else if (progress?.[id] === 1) journal.stages[id] = 1;
+  }
+  return journal;
 }
 
 export function talkToTownNpc(
@@ -88,8 +101,24 @@ export function talkToTownNpc(
 ): TownTalkResult | null {
   const { player, time, colliders } = context;
   const npc = townNpcFor(target);
-  if (!npc || player.deadUntil > time || player.arrestedUntil > time) return null;
+  if (!npc || !townNpcActive(npc, time) || player.deadUntil > time || player.arrestedUntil > time) return null;
   if (!withinTownNpcReach(npc, townNpcPose(npc, time), player, colliders)) return null;
+
+  const island = ISLAND_QUESTS.find(({ giver, contact }) => target === giver.id || target === contact.id);
+  if (island) {
+    const { id, giver, contact, brief, complete, reward } = island;
+    const stage = savedProgress?.[id];
+    if (stage === 3) return { npc, text: 'Thanks again for helping out on Lantern Reach.', reward: 0 };
+    if (target === giver.id) {
+      return {
+        npc, text: brief, reward: 0,
+        ...(stage === 1 ? {} : { progress: { ...savedProgress, [id]: 1 } }),
+      };
+    }
+    return stage === 1
+      ? { npc, text: complete, reward: 0, memeReward: reward, progress: { ...savedProgress, [id]: 3 } }
+      : { npc, text: 'Talk to ' + giver.name + ' on the mainland if you’d like an errand for ' + contact.place + '.', reward: 0 };
+  }
 
   const quest = QUESTS.find(({ giver, contact }) => target === giver || target === contact);
   if (!quest) return { npc, text: npc.line, reward: 0 };

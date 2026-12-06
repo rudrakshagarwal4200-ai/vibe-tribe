@@ -7,7 +7,7 @@ export const MAINLAND = { id: 'mainland', name: 'Union District', x: 0, z: 0, ra
 
 export const ISLANDS = [
   { id: 'airport', name: 'Airport Island', x: 0, z: -230, radius: 62 },
-  { id: 'garden', name: 'Meetup Island', x: 210, z: 0, radius: 47 },
+  { id: 'garden', name: 'Quest Island', x: 210, z: 0, radius: 47 },
   { id: 'police', name: 'Tournament Island', x: -210, z: 0, radius: 44 },
   { id: 'prison', name: 'Southwatch Bazaar', x: 0, z: 211, radius: 45 },
 ] as const;
@@ -17,7 +17,7 @@ export type WorldDeck = (typeof WORLD_DECKS)[number];
 
 export const BRIDGES = [
   { id: 'airport', name: 'Airport Bridge', axis: 'z', start: -173, end: -130, width: 10 },
-  { id: 'garden', name: 'Garden Bridge', axis: 'x', start: 130, end: 168, width: 10 },
+  { id: 'garden', name: 'Lantern Bridge', axis: 'x', start: 130, end: 168, width: 10 },
   { id: 'police', name: 'Watch Bridge', axis: 'x', start: -171, end: -130, width: 10 },
   { id: 'prison', name: 'Southwatch Bridge', axis: 'z', start: 130, end: 171, width: 10 },
 ] as const;
@@ -40,6 +40,8 @@ export const ISLAND_PATHS = [
   [234, -11, 24, 26], [221, -2, 28, 6],
   [-20, 207, 36, 7], [-23, 216, 6, 23], [-16, 230, 25, 5],
   [-104, 21, 14, 11],
+  [193, -18, 4.5, 36], [202, -31, 21, 4.5], [208, 27, 35, 4.5], [188, 15, 4.5, 25],
+  [0, 206, 6.5, 25], [-205, 0, 36, 8], [196, 0, 38, 8],
 ] as const;
 
 export const SKY_GARDENS = { x: 201, z: -18 } as const;
@@ -102,5 +104,17 @@ for (const bridge of BRIDGES) {
       d: eastWest ? 0.28 : length,
       material: 'collision',
     });
+    for (const fraction of [0.16, 0.84]) {
+      const pier = bridge.start + length * fraction;
+      BRIDGE_RAILS.push({
+        x: eastWest ? pier : edge,
+        y: 1.3,
+        z: eastWest ? edge : pier,
+        w: 1.15,
+        h: 2.6,
+        d: 1.15,
+        material: 'collision',
+      });
+    }
   }
 }

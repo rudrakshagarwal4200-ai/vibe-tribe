@@ -13,6 +13,9 @@ import { TournamentControls } from './tournament.ts';
 import type { EconomyProductId } from '../shared/vibe-economy.ts';
 import { TownLife } from './town-life.ts';
 import { VibePhone } from './vibe-phone.ts';
+import { PhoneQuests } from './phone-quests.ts';
+import { RoadsideHud } from './roadside-hud.ts';
+import { BICYCLE_STANDS, gasStationAt } from '../shared/roadside.ts';
 import { AirTravel } from './air-travel.ts';
 import { Shuttle } from './shuttle.ts';
 import { createCarFactory } from './car-model.ts';
@@ -51,7 +54,7 @@ import {
   onHouseRing,
 } from '../shared/map.ts';
 import { direction, idleInput, movePlayer, rayBox } from '../shared/movement.ts';
-import { driveVehicle, type RoadVehicle } from '../shared/road-vehicle.ts';
+import { driveVehicle, roadVehicleKind, type RoadVehicle } from '../shared/road-vehicle.ts';
 import { applyDelta } from '../shared/replication.ts';
 import type {
   Box,
@@ -79,16 +82,22 @@ const audio = new GameAudio();
 const voice = new ProximityVoice();
 const phone = new VibePhone({
   send: (message) => send(message),
+  onUnreadChange: (count) => ui.setPhoneUnread(count),
   onOpenChange(open) {
     ui.root.inert = open;
     if (open) releaseControls();
-    else if (me && !ui.menu && !ui.chatOpen) lock();
+    else if (me && !cameraInputBlocked()) {
+      fallbackActive = true;
+      resumePointerCapture = true;
+    }
   },
   enableMicrophone: () => {
     void voice.enableMicrophone();
   },
   disableMicrophone: () => voice.disableMicrophone(),
 });
+const phoneQuests = new PhoneQuests(phone.panel('quests'));
+const roadside = new RoadsideHud(phone.panel('roadside'), (name) => action(name));
 ui.onPhone = () => {
   if (ui.playing && !airTravel.blocksControls && !shuttle.selectorOpen) phone.setOpen(!phone.isOpen);
 };
@@ -569,7 +578,8 @@ function connect(name: string, password: string, account: boolean, retry: boolea
     else if (msg.type === 'phone-state') {
       voice.setPhoneCall(msg.call?.state === 'active' ? msg.call : undefined);
       phone.receive(msg);
-    } else if (msg.type === 'studio-state' || msg.type === 'studio-result') {
+    } else if (msg.type === 'phone-text' || msg.type === 'phone-text-error') phone.receiveText(msg);
+    else if (msg.type === 'studio-state' || msg.type === 'studio-result') {
       ui.studio.receive(msg);
       if (msg.type === 'studio-state') {
         ui.setStudioView(msg.studio);
@@ -595,6 +605,10 @@ function connect(name: string, password: string, account: boolean, retry: boolea
     }
     else if (msg.type === 'house-requests') ui.setHouseRequests(msg.requests);
     else if (msg.type === 'town-dialog') ui.showTownDialog(msg);
+    else if (msg.type === 'quest-journal') {
+      phoneQuests.setJournal(msg);
+      ui.setMemeCoins(msg.coins);
+    }
     else if (msg.type === 'pong') ping = Math.round(Date.now() - msg.time);
     else if (msg.type === 'contract-state') {
       ui.contracts = msg.entries;
@@ -666,6 +680,9 @@ function connect(name: string, password: string, account: boolean, retry: boolea
     state = undefined;
     me = undefined;
     phone.reset();
+    roadside.update();
+    phoneQuests.setJournal();
+    ui.setMemeCoins(0);
     theater.reset();
     mission.reset();
     airTravel.reset();
@@ -821,6 +838,10 @@ function aim(): AimTarget | undefined {
   if (expeditionControl) return { kind: 'mission', id: 'mission-control', ...expeditionControl, hint: 'E  Use' };
   const venue = islandTarget(predicted);
   if (venue) return venue;
+  const bikes = BICYCLE_STANDS.find(({ x, z }) => Math.hypot(predicted.x - x, predicted.z - z) < 3.25);
+  if (bikes && Math.abs(predicted.y) < 0.2) {
+    return { kind: 'bike', id: bikes.id, title: bikes.name, detail: 'Shared bicycle', hint: 'E  Borrow' };
+  }
   const origin = cameraPos,
     dir = direction(yaw, pitch),
     maxRange = ['physgun', 'toolgun'].includes(me.weapon) ? 12 : 3.4;
@@ -987,7 +1008,7 @@ document.addEventListener('keydown', (event) => {
   if (ui.playing && !ui.menu && !ui.chatOpen && (event.code === 'KeyB' || event.code === 'KeyP')) {
     event.preventDefault();
     if (event.code === 'KeyP') ui.onPhone();
-    else if (!shuttle.riding) {
+    else if (!phone.isOpen && !shuttle.riding) {
       thirdPerson = !thirdPerson;
       ui.onSettings();
     }
@@ -1026,6 +1047,11 @@ document.addEventListener('keydown', (event) => {
     }
   }
   if (driven) {
+    if (event.code === 'KeyE' && roadVehicleKind(driven.car, driven.kind) === 'car' &&
+        gasStationAt(predicted.x, predicted.z) && Math.abs(driven.speed) <= 0.65) {
+      event.preventDefault();
+      action('vehicle-pump');
+    }
     if (event.code === 'KeyG' || event.code === 'KeyL') {
       event.preventDefault();
       action(event.code === 'KeyG' ? 'vehicle-exit' : 'vehicle-lights');
@@ -1043,6 +1069,7 @@ document.addEventListener('keydown', (event) => {
     }
     const t = aim();
     if (t?.kind === 'npc') action('town-talk', t.id);
+    else if (t?.kind === 'bike') action('bike-rent', t.id);
     else if (t?.kind === 'mainframe') ui.showRoom(t.id);
     else if (t?.kind === 'mission') mission.interact();
     else if (t?.kind === 'theater') theater.open();
@@ -1107,10 +1134,10 @@ document.addEventListener('pointerlockchange', () => {
     voice.setTalking(false);
     mouseDown = false;
     action('release');
-    setTimeout(() => {
-      if (ui.playing && !locked() && !fallbackActive && !cameraInputBlocked())
-        ui.open('pause');
-    }, 40);
+    if (ui.playing && !cameraInputBlocked()) {
+      fallbackActive = true;
+      resumePointerCapture = true;
+    }
   }
 });
 document.addEventListener(
@@ -1366,6 +1393,8 @@ function frame(now: number): void {
         ping,
       );
       districtVehicles.showControls(!!driven && controlsActive() && !ui.menu && !ui.chatOpen);
+      phoneQuests.update(serverNow());
+      roadside.update(predicted, driven, Boolean(ui.menu || ui.chatOpen || phone.isOpen));
       shuttle.updateHud(!driven && !me.deadUntil ? predicted : undefined,
         arrived && !airTravel.blocksControls && !shuttle.selectorOpen && !phone.isOpen &&
         !ui.chatOpen && (!ui.menu || ui.menu === 'pause'));
@@ -1413,6 +1442,7 @@ function frame(now: number): void {
   const renderWorld = missionFrame?.scene ?? scene;
   document.body.classList.toggle('air-world-camera', !!airCamera);
   townLife.update(serverNow(), view.position);
+  city.events.update(worldNow, view.position);
   ui.venues.update(serverNow(), view.position);
   shuttle.updateVisuals(serverNow(), dt);
   city.update(elapsed, dt, view.position);

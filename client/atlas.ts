@@ -8,6 +8,9 @@ import {
   type Building,
 } from '../shared/map.ts';
 import { RUNWAYS, SKY_GARDENS } from '../shared/sky-district.ts';
+import { DISTRICT_EVENTS } from '../shared/district-events.ts';
+import { ISLAND_QUESTS, QUEST_ISLAND } from '../shared/quest-island.ts';
+import { BICYCLE_STANDS, GAS_STATIONS } from '../shared/roadside.ts';
 import { THEATER_SITE } from '../shared/theater.ts';
 import { BRAND_ROOMS, ISLAND_VENUES, BAZAAR_SHOPS } from '../shared/island-venues.ts';
 import type { Player } from '../shared/types.ts';
@@ -20,6 +23,11 @@ const places = [
   { id: 'mission-control', name: 'Mission Control', x: 0, z: 0, use: 'landmark' },
   { id: 'union-cinema', name: 'Union Cinema', x: THEATER_SITE.x, z: THEATER_SITE.z, use: 'landmark' },
   { id: 'sky-gardens', name: 'Sky Gardens', ...SKY_GARDENS, use: 'landmark' },
+  { id: 'quest-island', ...QUEST_ISLAND, use: 'quest' },
+  ...ISLAND_QUESTS.map(({ giver, title }) => ({ id: giver.id, name: giver.name + ' · ' + title,
+    x: giver.route[0][0], z: giver.route[0][1], use: 'quest' })),
+  ...DISTRICT_EVENTS.map((event) => ({ ...event, use: 'events' })),
+  ...[...GAS_STATIONS, ...BICYCLE_STANDS].map((site) => ({ ...site, use: 'roadside' })),
   { id: 'union-airfield', name: RUNWAYS[0].name, x: RUNWAYS[0].x, z: RUNWAYS[0].z, use: 'landmark' },
   { id: 'showcase-landing', name: 'Showcase shuttle', x: SHOWCASE_PAD.x, z: SHOWCASE_PAD.z, use: 'landmark' },
   { id: 'showcase-upper-landing', name: 'Shuttle to Union District', x: SHOWCASE_PAD.x, z: SHOWCASE_PAD.z, use: 'landmark', upper: true },
@@ -36,6 +44,9 @@ const category = (place: Place) => {
   if (houseFor(place.id)) return 'Residences';
   if (BRAND_ROOMS.some(({ id }) => id === place.id)) return 'Brand rooms';
   if (BAZAAR_SHOPS.some(({ id }) => id === place.id)) return 'Shops';
+  if (place.use === 'quest') return 'Quests';
+  if (place.use === 'events') return 'Events';
+  if (place.use === 'roadside') return 'Roadside';
   return 'Landmark';
 };
 

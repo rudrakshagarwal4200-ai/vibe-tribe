@@ -1,5 +1,6 @@
 import type { Block, Box, Door, Player, Vec3 } from './types.ts';
 import { bridgeAt, BRIDGE_RAILS, deckAt, TOWN_WASTE } from './sky-district.ts';
+import { GAS_BLOCKS } from './roadside.ts';
 
 export const MAP_NAME = 'Union District';
 export const MAP_BOUND = 120;
@@ -29,7 +30,7 @@ export const SPAWNS: Vec3[] = [
   { x: -4, y: 0.12, z: 24 },
 ];
 export const JAIL = { x: -5, y: 0.15, z: -43 };
-export const SOUTHWATCH_JAIL = { x: 11, y: 0.15, z: 218 };
+export const SOUTHWATCH_JAIL = { x: 24, y: 0.15, z: 231 };
 export const LEGACY_BOUNDARY_BLOCKS: Block[] = [
   { x: 0, y: 2.5, z: -MAP_BOUND, w: MAP_BOUND * 2, h: 5, d: 1, material: 'brick' },
   { x: 0, y: 2.5, z: MAP_BOUND, w: MAP_BOUND * 2, h: 5, d: 1, material: 'brick' },
@@ -243,22 +244,22 @@ BUILDINGS.push(
 BUILDINGS.push(
   {
     id: 'airport-terminal', name: 'Union Airport Terminal', sign: 'UNION AIRPORT',
-    x: 15, z: -205, w: 25, d: 14, floors: 2, rotation: 0,
+    x: 21, z: -206, w: 25, d: 14, floors: 2, rotation: 0,
     material: 'plaster', accent: '#385c77', price: 0, use: 'airport',
   },
   {
     id: 'sky-restaurant', name: 'The Cloud Table', sign: 'THE CLOUD TABLE',
-    x: 213, z: 10, w: 23, d: 13, floors: 2, rotation: -Math.PI / 2,
+    x: 218, z: 18, w: 23, d: 13, floors: 2, rotation: -Math.PI / 2,
     material: 'plaster', accent: '#955d4b', price: 0, use: 'restaurant',
   },
   {
     id: 'police-station', name: 'Watch Island Police Station', sign: 'POLICE STATION',
-    x: -213, z: -8, w: 24, d: 17, floors: 2, rotation: Math.PI / 2,
+    x: -213, z: -22, w: 24, d: 17, floors: 2, rotation: Math.PI / 2,
     material: 'stone', accent: '#395d82', price: 0, use: 'watch',
   },
   {
     id: 'prison', name: 'Southwatch Prison', sign: 'SOUTHWATCH PRISON',
-    x: 5, z: 213, w: 26, d: 19, floors: 2, rotation: Math.PI,
+    x: 18, z: 226, w: 26, d: 19, floors: 2, rotation: Math.PI,
     material: 'stone', accent: '#58664d', price: 0, use: 'prison',
   },
 );
@@ -711,6 +712,7 @@ export const VIBE_BLOCKS = [
   ...houseShells,
   ...SHOWCASE_FLOORS,
   ...[...BRAND_ROOMS, ...BAZAAR_SHOPS].flatMap(venueBox),
+  ...GAS_BLOCKS,
 ];
 export const VIBE_ROOMS = ROOMS.filter(({ building }) => !houseFor(building));
 export const isVibeDoor = (door: Door) => !legacyHouseDoors.has(door.id);

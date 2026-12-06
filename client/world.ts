@@ -5,6 +5,8 @@ import { HouseBeacons } from './house-beacons.ts';
 import { addPublicInterior, addPublicSpaces } from './public-spaces.ts';
 import { addSkyDistrict, DECK_SEGMENTS, turfTile } from './sky-district.ts';
 import { addIslandVenues } from './island-venues.ts';
+import { addRoadsideScenery } from './roadside-scene.ts';
+import { DistrictEvents } from './district-events.ts';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -407,6 +409,7 @@ export class City {
   private readonly lowClouds: THREE.SpriteMaterial;
   private highDetail = true;
   private readonly beacons: HouseBeacons;
+  readonly events: DistrictEvents;
   private readonly districtLights: THREE.PointLight[] = [];
   private readonly lampPositions: THREE.Vector3[] = [];
   private interiorLights: THREE.SpotLight[] = [];
@@ -532,6 +535,8 @@ export class City {
     this.clockTowerAndSky();
     addPublicSpaces(this);
     addIslandVenues(this);
+    addRoadsideScenery(this);
+    this.events = new DistrictEvents(this);
     this.drones = new PatrolDrones(scene);
     this.setDaylight(0.25);
     this.flush();

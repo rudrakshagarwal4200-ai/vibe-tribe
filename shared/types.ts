@@ -7,7 +7,8 @@ export interface HitContract {
   expires: number;
   status: 'offered' | 'active' | 'refund' | 'payout';
 }
-import type { PhoneClientMessage, PhoneServerMessage } from './vibe-phone.ts';
+import type { PhoneClientMessage, PhoneServerMessage, PhoneTextMessage } from './vibe-phone.ts';
+import type { QuestJournal } from './quest-island.ts';
 import type { StudioClientMessage, StudioServerMessage } from './vibe-studio.ts';
 import type { EconomyClientMessage, EconomyServerMessage } from './vibe-economy.ts';
 import type { ShuttleClientMessage, ShuttlePermit, ShuttleView } from './shuttle.ts';
@@ -203,7 +204,9 @@ export type GameEvent =
   | StudioServerMessage
   | EconomyServerMessage
   | PhoneServerMessage
-  | { type: 'town-dialog'; name: string; role: string; text: string; reward: number }
+  | PhoneTextMessage
+  | QuestJournal
+  | { type: 'town-dialog'; name: string; role: string; text: string; reward: number; memeReward?: number }
   | { type: 'house-requests'; requests: HouseRequestView[] }
   | {
       type: 'contract-state';

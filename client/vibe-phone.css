@@ -29,6 +29,226 @@
   display: none !important;
 }
 
+.phone-launcher {
+  position: absolute;
+  right: max(22px, env(safe-area-inset-right));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 1px solid #ffffff35;
+  border-radius: 16px;
+  background: #151c22ed;
+  box-shadow: 0 6px 24px #0006;
+  color: #ffbb82;
+  pointer-events: auto;
+}
+
+.phone-launcher:hover, .phone-launcher:focus-visible {
+  border-color: currentColor;
+  background: #242e38;
+}
+
+.phone-launcher__icon {
+  position: relative;
+  width: 17px;
+  height: 27px;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+}
+
+.phone-launcher__icon::after {
+  position: absolute;
+  inset: auto 4px 3px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  content: '';
+}
+
+#phone-unread, [data-phone-unread] {
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: #ffb67d;
+  color: #20140d;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+#phone-unread {
+  position: absolute;
+  inset: -5px -5px auto auto;
+}
+
+.vibe-phone__apps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 2px 12px 0;
+}
+
+.vibe-phone__apps button {
+  position: relative;
+  min-height: 38px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--phone-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.vibe-phone__apps button[aria-pressed='true'] {
+  border-color: #ffffff16;
+  background: #ffffff0e;
+  color: var(--phone-ink);
+}
+
+[data-phone-unread] {
+  position: absolute;
+  inset: -5px -3px auto auto;
+}
+
+.vibe-phone__messages label {
+  display: grid;
+  gap: 4px;
+  color: var(--phone-muted);
+  font-size: 11px;
+}
+
+.vibe-phone__messages input, .vibe-phone__messages select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid #ffffff25;
+  border-radius: 9px;
+  background: #0b0d11;
+  color: var(--phone-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.vibe-phone__thread {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  height: clamp(120px, 25dvh, 220px);
+  margin: 9px 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 9px;
+  background: #0b0e12;
+}
+
+.vibe-phone__thread p {
+  width: fit-content;
+  max-width: 88%;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 9px 9px 9px 3px;
+  background: #242d3a;
+  color: var(--phone-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.vibe-phone__thread p[data-direction='sent'] {
+  justify-self: end;
+  border-radius: 9px 9px 3px 9px;
+  background: #54361e;
+}
+
+.vibe-phone__thread p.vibe-phone__empty {
+  padding: 0;
+  background: transparent;
+  color: var(--phone-muted);
+}
+
+.vibe-phone__composer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.vibe-phone__composer button {
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--phone-accent);
+  color: #26180b;
+  font-weight: 700;
+}
+
+.meme-wallet, .vibe-phone__balance {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #ffdba0;
+}
+
+.hud-top .meme-wallet {
+  padding: 4px 9px;
+  border: 1px solid #ffffff25;
+  border-radius: 10px;
+  background: #17191de8;
+}
+
+.meme-wallet img, .vibe-phone__balance img {
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+.vibe-phone__listing {
+  max-height: clamp(168px, 53dvh, 420px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.vibe-phone__balance h2, .vibe-phone__balance p {
+  margin: 0;
+}
+
+.vibe-phone__balance h2 {
+  font-size: 17px;
+}
+
+.vibe-phone__listing h3 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+}
+
+.vibe-phone__listing ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vibe-phone__listing li {
+  display: flow-root;
+  margin-bottom: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: #ffffff0b;
+  font-size: 12px;
+}
+
+.vibe-phone__listing p, .vibe-phone__listing small {
+  margin: 3px 0 0;
+  color: var(--phone-muted);
+  font-size: 11px;
+}
+
+.vibe-phone__coin {
+  float: right;
+  color: #ffdba0;
+}
+
 .vibe-phone__glass {
   overflow: hidden;
   border: 1px solid #05070a;

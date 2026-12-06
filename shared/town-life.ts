@@ -1,5 +1,7 @@
 import { BUILDINGS, toWorld, type Building } from './map.ts';
 import { eyes, rayBox } from './movement.ts';
+import { ISLAND_QUESTS } from './quest-island.ts';
+import { DISTRICT_EVENTS, districtEventTime, type DistrictEvent } from './district-events.ts';
 import type { Box, Vec3 } from './types.ts';
 
 export const TOWN_INTERACT_RADIUS = 2.85;
@@ -17,6 +19,8 @@ export interface TownNpc {
   position: Vec3;
   heading: number;
   patrol?: Patrol;
+  quest?: 'giver' | 'contact';
+  event?: DistrictEvent;
 }
 
 export interface TownNpcPose extends Vec3 {
@@ -76,6 +80,49 @@ const gardenPatrol = patrol([pavement(187, 0), pavement(201, 0), pavement(203, 9
 const airlinePatrol = patrol([pavement(0, -181), pavement(0, -192), pavement(15, -192), pavement(15, -196), pavement(13, -192)], 1.18, 8);
 const watchPatrol = patrol([pavement(-182, 0), pavement(-198, 0), pavement(-201, -8)], 1.02, 6);
 const supplyPatrol = patrol([pavement(0, 185), pavement(0, 198), pavement(5, 200)], 1.04, 18);
+
+const islandQuestNpcs = ISLAND_QUESTS.flatMap(({ giver, contact, title }, index): TownNpc[] => {
+  const route = patrol(giver.route.map(([x, z]) => pavement(x, z)), 0.85, index * 3);
+  return [
+    {
+      id: giver.id, name: giver.name, role: title, style: (['weaver', 'reception', 'runner', 'gardener', 'nurse'] as const)[index],
+      position: route.legs[0].from, heading: 0, patrol: route, quest: 'giver',
+      line: 'There’s always something happening on Quest Island.',
+    },
+    {
+      id: contact.id, name: contact.name, role: contact.place, style: 'runner',
+      position: pavement(contact.x, contact.z), heading: -Math.PI / 4, quest: 'contact',
+      line: 'The mainland quest guides can point you toward something to do here.',
+    },
+  ];
+});
+
+const eventGuests = DISTRICT_EVENTS.flatMap((event): TownNpc[] => {
+  const names = ({
+    party: ['Noa', 'Rory', 'Oona', 'Ashwin', 'Davi'],
+    wedding: ['Elle', 'Nico', 'The officiant', 'Mara', 'Frankie', 'Wren'],
+    fair: ['Moss', 'Elio', 'Fae', 'Cleo'],
+    lanterns: ['Gabi', 'Reese', 'Lio'],
+  })[event.kind];
+  return names.map((name, i) => {
+    const angle = (i / names.length) * 2 * Math.PI;
+    const couple = event.kind === 'wedding' && i < 3;
+    const x = event.x + (couple ? (i - 1) * 0.85 : Math.sin(angle) * 3);
+    const z = event.z + (couple ? -1.65 - (i === 1 ? 0.6 : 0) : Math.cos(angle) * 3.7 + 1.8);
+    const position = pavement(x, z);
+    return {
+      id: event.id + '-guest-' + i, name, role: event.name,
+      style: (['weaver', 'reception', 'gardener', 'runner'] as const)[i % 4],
+      line: event.kind === 'wedding' ? 'We’re about to start the ceremony. There’s room beside the aisle.'
+        : 'Glad you made it. Stay a while!',
+      position, heading: Math.atan2(event.x - x, event.z - z),
+      patrol: event.kind === 'fair' || event.kind === 'lanterns'
+        ? patrol([position, pavement(x + 1.2, z - 0.8), pavement(x - 0.8, z - 0.6)], 0.69, i * 2)
+        : undefined,
+      event,
+    };
+  });
+});
 
 const walkers = [
   { label: 'Showcase visitor', route: [[-30, -266], [-21, -265], [0, -265], [25, -265], [27, -267], [-30, -267]], names: ['Rae', 'Inez', 'Nico', 'Cora', 'Will', 'Jules', 'Lina', 'Bo'] },
@@ -210,16 +257,22 @@ export const TOWN_NPCS: readonly TownNpc[] = [
   },
   {
     id: 'restaurant-host', name: 'Ari Rowan', role: 'Restaurant host', style: 'reception',
-    position: pavement(206, 11.7), heading: 1.15,
+    position: pavement(208, 18), heading: 1.15,
     line: 'We set the tables out when the garden lights come on.',
   },
   ...walkers,
+  ...islandQuestNpcs,
+  ...eventGuests,
 ];
 
 const townNpcById = new Map(TOWN_NPCS.map((npc) => [npc.id, npc]));
 
 export function townNpcFor(id: string): TownNpc | undefined {
   return townNpcById.get(id);
+}
+
+export function townNpcActive(npc: TownNpc, time: number): boolean {
+  return !npc.event || districtEventTime(npc.event, time).live;
 }
 
 export function townNpcPose(npc: TownNpc, time: number): TownNpcPose {

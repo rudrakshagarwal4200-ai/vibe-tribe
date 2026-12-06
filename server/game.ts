@@ -5,7 +5,9 @@ import { TheaterRoom } from './theater.ts';
 import { insideTheater } from '../shared/theater.ts';
 import { boardVehicle, exitVehicle } from './road-vehicle.ts';
 import { driveVehicle, roadVehicleKind, type RoadVehicleKind } from '../shared/road-vehicle.ts';
-import { talkToTownNpc, type TownQuestProgress } from './town-quests.ts';
+import { BICYCLE_STANDS, FULL_TANK, SHARE_BICYCLE } from '../shared/roadside.ts';
+import { RoadsideService } from './roadside.ts';
+import { normalizeTownQuestProgress, questJournal, talkToTownNpc, type TownQuestProgress } from './town-quests.ts';
 import { VibeStudio } from './vibe-studio.ts';
 import { VibeEconomy, type EconomySave } from './vibe-economy.ts';
 import type { StudioSave } from './studio-data.ts';
@@ -87,6 +89,7 @@ export interface Profile {
   tokenHash: string;
   account?: Account;
   townQuests?: TownQuestProgress;
+  roadFuel?: Record<string, number>;
   character?: SavedCharacter;
 }
 export type SavedCharacter = Omit<
@@ -104,6 +107,7 @@ export type SavedCharacter = Omit<
   | 'admin'
   | 'emote'
   | 'grounded'
+  | 'vehicle'
 > & { lastJob: number; votesAt: number; jobBans?: Partial<Record<JobId, number>> };
 export interface SavedWorld {
   contracts?: ContractState;
@@ -194,6 +198,7 @@ export class Game {
   contracts: ContractBook;
   districtClock: DistrictClock;
   readonly phone: PhoneDirectory;
+  private readonly roadside = new RoadsideService(this.players, (id, text, tone) => this.notice(id, text, tone));
   readonly studio: VibeStudio;
   readonly islands = new IslandVenues(this);
   readonly tournament = new Tournament(this);
@@ -223,13 +228,25 @@ export class Game {
       (id) => this.players.get(id),
       (id, message) => this.onEvent(message, id),
       this.now,
+      (id, message) => {
+        const sender = this.players.get(id);
+        if (sender && message.type === 'phone-text' && message.direction === 'sent') {
+          this.onChat({
+            playerId: id, name: sender.name, job: sender.job, text: message.text, channel: 'pm',
+            recipientId: message.peerId, recipientName: message.peerName,
+          });
+        }
+        this.onEvent(message, id);
+      },
     );
     this.districtClock = options.world?.districtClock ?? { dawn: this.now() - DAYLIGHT_MS * 1.5 };
     this.nextSalary = this.now() + this.options.salarySeconds * 1000;
     this.nextProduction = this.now() + 30_000;
     this.nextHunger = this.now() + 10_000;
-    for (const p of structuredClone(options.world?.profiles ?? options.profiles ?? []))
+    for (const p of structuredClone(options.world?.profiles ?? options.profiles ?? [])) {
+      if (p.townQuests !== undefined) p.townQuests = normalizeTownQuestProgress(p.townQuests);
       this.profiles.set(p.tokenHash, p);
+    }
     this.contracts = new ContractBook(
       (id) => {
         const live = this.players.get(id),
@@ -470,6 +487,7 @@ export class Game {
     const p = this.players.get(id);
     if (!p) return;
     this.saveProfile(p);
+    this.roadside.cancel(p);
     this.shuttles.disconnect(id);
     this.expedition.disconnect(id, this.now());
     this.release(p);
@@ -507,6 +525,7 @@ export class Game {
       if (v.id === p.id) {
         v.money = p.money;
         v.name = p.name;
+        this.rememberFuel(p, v);
         const { x, y, z } = this.expedition.safePosition(p.id) ?? this.shuttles.safePosition(p.id) ?? p;
         if (this.options.vibeTribe && v.character) {
           const { yaw, pitch, crouch } = p;
@@ -527,6 +546,7 @@ export class Game {
           grounded: _grounded,
           admin: _admin,
           emote: _emote,
+          vehicle: _vehicle,
           ...character
         } = p;
         const runtime = this.runtime.get(p.id)!;
@@ -694,6 +714,7 @@ export class Game {
     }
     if (
       msg.type === 'phone-dial' ||
+      msg.type === 'phone-text' ||
       msg.type === 'phone-answer' ||
       msg.type === 'phone-decline' ||
       msg.type === 'phone-hangup'
@@ -774,7 +795,8 @@ export class Game {
     r.lastAction = this.now();
     const target = typeof msg.target === 'string' ? msg.target.slice(0, 64) : '';
     if (this.options.vibeTribe) {
-      if (msg.action === 'vehicle-summon' || msg.action === 'vehicle-exit' || msg.action === 'vehicle-lights') {
+      if (msg.action === 'vehicle-summon' || msg.action === 'vehicle-exit' || msg.action === 'vehicle-lights' ||
+          msg.action === 'vehicle-pump' || msg.action === 'vehicle-tow' || msg.action === 'bike-rent') {
         this.handleVehicleAction(p, msg.action, target);
         return;
       }
@@ -1165,6 +1187,10 @@ export class Game {
     }
   }
   private talkTown(player: Player, target: string): void {
+    if (player.vehicle) {
+      this.notice(player.id, 'Step out to speak.');
+      return;
+    }
     const profile = [...this.profiles.values()].find((candidate) => candidate.id === player.id);
     if (!profile) return;
     const result = talkToTownNpc(target, profile.townQuests, {
@@ -1189,6 +1215,7 @@ export class Game {
         this.notice(player.id, 'Could not save quest progress.', 'error');
         return;
       }
+      this.onEvent(questJournal(profile.townQuests), player.id);
     }
     this.onEvent(
       {
@@ -1197,9 +1224,15 @@ export class Game {
         role: result.npc.role,
         text: result.text,
         reward: result.reward,
+        memeReward: result.memeReward,
       },
       player.id,
     );
+  }
+
+  sendQuestJournal(id: string): void {
+    const profile = [...this.profiles.values()].find((candidate) => candidate.id === id);
+    if (profile) this.onEvent(questJournal(profile.townQuests), id);
   }
 
   sendHouseRequests(id: string): void {
@@ -1299,7 +1332,11 @@ export class Game {
     this.economy.send(player.id);
   }
 
-  private handleVehicleAction(player: Player, action: 'vehicle-summon' | 'vehicle-exit' | 'vehicle-lights', id: string): void {
+  private handleVehicleAction(
+    player: Player,
+    action: 'vehicle-summon' | 'vehicle-exit' | 'vehicle-lights' | 'vehicle-pump' | 'vehicle-tow' | 'bike-rent',
+    id: string,
+  ): void {
     if (action === 'vehicle-lights') {
       if (player.vehicle && this.ownedRoadVehicleKind(player.id, player.vehicle.car)) {
         player.vehicle = { ...player.vehicle, lights: !player.vehicle.lights };
@@ -1308,21 +1345,62 @@ export class Game {
     }
     const boxes = [...this.worldBlocks, ...this.activeDoors.filter((door) => !door.open).map(doorBox),
       ...houseEntryBarriers(player, player, this.doors)];
-    if (action === 'vehicle-exit') {
-      if (player.vehicle && !exitVehicle(player, boxes)) this.notice(player.id, 'Brake to a stop before exiting.');
+    if (action === 'vehicle-pump' || action === 'vehicle-tow') {
+      const error = action === 'vehicle-pump'
+        ? this.roadside.togglePump(player)
+        : this.roadside.callTow(player, this.now(), boxes);
+      if (error) this.notice(player.id, error, 'error');
       return;
     }
-    const kind = this.ownedRoadVehicleKind(player.id, id);
+    if (action === 'vehicle-exit') {
+      if (this.roadside.isTowing(player)) {
+        this.notice(player.id, 'Stay seated until the tow reaches Gas.');
+        return;
+      }
+      if (!player.vehicle) return;
+      this.rememberFuel(player);
+      if (exitVehicle(player, boxes)) this.roadside.cancel(player);
+      else this.notice(player.id, 'Brake to a stop before exiting.');
+      return;
+    }
+    const stand = action === 'bike-rent' && BICYCLE_STANDS.find((place) => place.id === id);
+    if (action === 'bike-rent' && (!stand || Math.hypot(player.x - stand.x, player.z - stand.z) > 3.5)) {
+      this.notice(player.id, 'Move up to the bicycle stand.', 'error');
+      return;
+    }
+    const car = stand ? SHARE_BICYCLE : id;
+    const kind = stand ? 'bike' : id === SHARE_BICYCLE ? undefined : this.ownedRoadVehicleKind(player.id, id);
     if (!kind) {
       this.notice(player.id, 'Select a road vehicle you own.', 'error');
       return;
     }
-    if (!boardVehicle(player, id, boxes, kind)) {
+    if (!boardVehicle(player, car, boxes, kind)) {
       this.notice(player.id, player.vehicle ? 'Exit your current vehicle first.' : 'Stand on clear outdoor ground to ride.', 'error');
-    } else this.release(player);
+      return;
+    }
+    if (player.vehicle && kind === 'car') {
+      const fuel = this.residentProfile(player.id)?.roadFuel;
+      player.vehicle.fuel = fuel && Object.hasOwn(fuel, car) ? fuel[car] : FULL_TANK;
+    }
+    this.release(player);
+  }
+
+  private residentProfile(id: string): Profile | undefined {
+    return [...this.profiles.values()].find((profile) => profile.id === id);
+  }
+
+  private rememberFuel(player: Player, profile = this.residentProfile(player.id)): void {
+    const vehicle = player.vehicle;
+    if (!profile || !vehicle || vehicle.fuel === undefined) return;
+    const fuel = profile.roadFuel ??= {};
+    if (vehicle.fuel === FULL_TANK) delete fuel[vehicle.car];
+    else fuel[vehicle.car] = vehicle.fuel;
+    for (const id of Object.keys(fuel))
+      if (this.ownedRoadVehicleKind(player.id, id) !== 'car') delete fuel[id];
   }
 
   private ownedRoadVehicleKind(resident: string, vehicle: string): RoadVehicleKind | undefined {
+    if (vehicle === SHARE_BICYCLE) return 'bike';
     if (this.economy.ownsRoadVehicle(resident, vehicle)) return roadVehicleKind(vehicle);
     const category = this.studio.vehicleCategory(resident, vehicle);
     return category === 'shuttle' ? undefined : category;
@@ -1334,8 +1412,13 @@ export class Game {
     p.pitch = input.pitch;
     p.crouch = !p.vehicle && input.crouch;
     if (p.vehicle) {
-      if (this.ownedRoadVehicleKind(p.id, p.vehicle.car)) driveVehicle(p, p.vehicle, input, dt, colliders);
-      else exitVehicle(p, colliders, true);
+      if (this.ownedRoadVehicleKind(p.id, p.vehicle.car)) {
+        this.roadside.step(p, now, dt, colliders);
+        driveVehicle(p, p.vehicle, input, dt, colliders);
+      } else {
+        this.roadside.cancel(p);
+        exitVehicle(p, colliders, true);
+      }
     } else movePlayer(p, input, dt, colliders, this.options.vibeTribe);
     p.seq = input.seq;
   }
@@ -1346,6 +1429,7 @@ export class Game {
       time: this.now(),
       players: [...this.players.values()].map(({ admin: _role, ...player }) => this.options.vibeTribe ? {
         ...player,
+        vehicle: player.vehicle ? { ...player.vehicle } : player.vehicle,
         wardrobe: (this.economy.owns(player.id, 'threads') ? 1 : 0) | (this.economy.owns(player.id, 'accessories') ? 2 : 0),
       } : player),
       doors: this.options.vibeTribe

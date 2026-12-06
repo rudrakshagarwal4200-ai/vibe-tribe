@@ -3,9 +3,10 @@ import { createCarFactory } from './car-model.ts';
 import { makeSmallRoadVehicle } from './small-road-vehicle.ts';
 import type { Vec3 } from '../shared/types.ts';
 import { roadVehicleKind, type RoadVehicle } from '../shared/road-vehicle.ts';
+import { RoadsideEffects } from './roadside-scene.ts';
 
 const colors = ['#e2a362', '#72c6bd', '#7890bd', '#a97798', '#d5cbb3', '#739a65'];
-type VehicleVisual = ReturnType<ReturnType<typeof createCarFactory>> & { dispose?: () => void; car: string };
+type VehicleVisual = ReturnType<ReturnType<typeof createCarFactory>> & { dispose?: () => void; car: string; roadside: RoadsideEffects };
 
 export class DistrictVehicles {
   private visuals = new Map<string, VehicleVisual>();
@@ -29,6 +30,7 @@ export class DistrictVehicles {
     const known = this.visuals.get(id);
     if (known && known.car !== vehicle?.car) {
       known.exterior.removeFromParent();
+      known.roadside.clear();
       known.dispose?.();
       this.visuals.delete(id);
     }
@@ -44,7 +46,7 @@ export class DistrictVehicles {
         kind === 'car'
           ? this.createCar(colors[color])
           : makeSmallRoadVehicle(kind === 'scooter', colors[color]);
-      visual = { ...model, car: vehicle.car };
+      visual = { ...model, car: vehicle.car, roadside: new RoadsideEffects(this.scene) };
       visual.exterior.position.copy(position);
       visual.exterior.rotation.y = vehicle.heading;
       this.visuals.set(id, visual);
@@ -52,6 +54,7 @@ export class DistrictVehicles {
     }
     const ease = 1 - Math.exp(-23 * dt);
     const current = visual.exterior.position;
+    if (current.distanceToSquared(position) > 36) current.copy(position);
     current.set(
       THREE.MathUtils.lerp(current.x, position.x, ease),
       THREE.MathUtils.lerp(current.y, position.y, ease),
@@ -60,6 +63,7 @@ export class DistrictVehicles {
     const delta = vehicle.heading - visual.exterior.rotation.y;
     visual.exterior.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * ease;
     visual.lights(vehicle.lights);
+    visual.roadside.update(position, vehicle, dt);
   }
 
   prune(ids: ReadonlySet<string>): void {

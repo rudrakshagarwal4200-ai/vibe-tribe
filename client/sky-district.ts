@@ -95,25 +95,52 @@ function bridgeModel(city: City, bridge: SkyBridge): void {
     city.box(eastWest ? along : across, y, eastWest ? across : along, eastWest ? w : d, h, eastWest ? d : w, finish);
   const point = (along: number, y: number, across: number) =>
     new THREE.Vector3(eastWest ? along : across, y, eastWest ? across : along);
-  // Keep the structure under the walking surface, including at the island seams.
+  const finish = {
+    airport: '#397b83', garden: '#726396', police: '#427087', prison: '#985f56',
+  }[bridge.id];
+  const stone = '#a19681';
+  // Place the deck structure below the exposed roadway and sidewalks.
   box(midpoint, -0.82, 0, length, 1.32, bridge.width, '#655b55');
-  box(midpoint, -0.07, 0, length, 0.24, bridge.width - 0.14, 'pavement');
+  box(midpoint, -0.07, 0, length, 0.24, 7.3, '#4b5658');
+  for (let mark = bridge.start + 3; mark < bridge.end - 2; mark += 4.8)
+    box(mark, 0.064, 0, 1.65, 0.025, 0.13, '#d2b988');
   for (const side of [-1, 1]) {
-    const outer = side * (bridge.width / 2 - 0.10);
-    box(midpoint, 0.08, outer, length, 0.15, 0.28, '#978878');
-    for (const y of [0.55, 1.12]) box(midpoint, y, outer, length, 0.12, 0.22, '#554237');
-    const rib: THREE.Vector3[] = [];
-    const interval = Math.ceil(length / 3.2);
-    for (let i = 0; i <= interval; i++) {
-      const progress = i / interval;
-      const along = bridge.start + length * progress;
-      const y = -1.6 - Math.sin(progress * Math.PI) * Math.min(7.8, length * 0.185);
-      rib.push(point(along, y, outer - side * 0.39));
-      box(along, 0.59, outer, 0.24, 1.2, 0.34, '#645242');
-      if (i > 0 && i < interval) box(along, (y - 1.2) / 2, outer - side * 0.39, 0.37, -y - 1.2, 0.36, '#675547');
+    const outer = side * (bridge.width / 2 - 0.12);
+    box(midpoint, 0.035, side * 4.22, length, 0.07, 1.35, 'pavement');
+    box(midpoint, 0.13, outer, length, 0.24, 0.29, stone);
+    for (const y of [0.55, 1.12]) box(midpoint, y, outer, length, 0.12, 0.22, finish);
+    for (let along = bridge.start + 1; along < bridge.end; along += 2.35)
+      box(along, 0.62, outer, 0.13, 1.04, 0.19, '#4c4b4b');
+    const spanStart = bridge.start + length * 0.16;
+    const spanEnd = bridge.start + length * 0.84;
+    for (const pier of [spanStart, spanEnd]) {
+      box(pier, 3.17, outer, 1.15, 6.34, 1.15, stone);
+      box(pier, 0.27, outer, 1.33, 0.54, 1.33, '#c2af90');
+      box(pier, 5.87, outer, 1.36, 0.38, 1.39, '#c2af90');
+      box(pier, 6.15, outer, 1.12, 0.24, 1.12, finish);
+      city.add(new THREE.ConeGeometry(0.83, 1.33, 4).rotateY(Math.PI / 4),
+        city.material(finish), point(pier, 6.94, outer));
+      box(pier, 4.65, outer + side * 0.581, 0.44, 1.34, 0.03, '#2b3e4a');
+      box(pier, 2.53, outer - side * 0.59, 0.24, 0.44, 0.06, 'street-lantern');
     }
-    const ribCurve = new THREE.CatmullRomCurve3(rib);
-    city.add(new THREE.TubeGeometry(ribCurve, 18, 0.30, 6, false), city.material('#81705f'), new THREE.Vector3());
+    const arch = Array.from({ length: 15 }, (_, i) => {
+      const fraction = i / 14;
+      const along = THREE.MathUtils.lerp(spanStart, spanEnd, fraction);
+      const height = 3.8 + Math.sin(Math.PI * fraction) * 4.4;
+      if (i > 0 && i < 14 && i % 2 === 0)
+        box(along, (height + 0.22) / 2, outer, 0.15, height - 0.22, 0.18, finish);
+      return point(along, height, outer);
+    });
+    const girder = new THREE.CatmullRomCurve3(arch);
+    city.add(new THREE.TubeGeometry(girder, 28, 0.32, 7, false), city.material(finish), new THREE.Vector3());
+    for (const [i, location] of arch.entries()) if (i % 2 === 0)
+      city.add(new THREE.SphereGeometry(0.098, 6, 5), city.material('#e6c58f'), location.clone().add(
+        new THREE.Vector3(eastWest ? 0 : side * 0.31, 0.015, eastWest ? side * 0.31 : 0)));
+  }
+  for (const progress of [0.2, 0.5, 0.8]) {
+    const along = bridge.start + length * (0.16 + progress * 0.68);
+    const y = 3.8 + Math.sin(Math.PI * progress) * 4.4;
+    box(along, y, 0, 0.22, 0.24, bridge.width - 0.22, finish);
   }
   const mainlandApproach = bridge.start > 0 ? bridge.start + 3.7 : bridge.end - 3.7;
   const place = point(mainlandApproach, 2.42, -bridge.width / 2 + 0.51);
@@ -179,11 +206,16 @@ function cloudTexture(): THREE.CanvasTexture {
 
 export function addSkyDistrict(city: City): THREE.SpriteMaterial {
   const stone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const hues = { airport: '#e7f8eb', garden: '#e5d8ff', police: '#dfedff', prison: '#ffe2c7' };
   for (const deck of WORLD_DECKS) {
-    city.add(terrainWall(deck), stone, new THREE.Vector3(deck.x, 0, deck.z));
-    if (deck !== MAINLAND) {
+    const rock = deck.id === 'mainland' ? stone : stone.clone();
+    if (deck.id !== 'mainland') rock.color.set(hues[deck.id]);
+    city.add(terrainWall(deck), rock, new THREE.Vector3(deck.x, 0, deck.z));
+    if (deck.id !== 'mainland') {
       const surface = new THREE.CircleGeometry(deck.radius, 80).rotateX(-Math.PI / 2);
-      city.add(turfTile(surface, deck.x, deck.z), city.material('grass-field'), new THREE.Vector3(deck.x, 0, deck.z));
+      const turf = city.material('grass-field').clone();
+      turf.color.multiply(new THREE.Color(hues[deck.id]));
+      city.add(turfTile(surface, deck.x, deck.z), turf, new THREE.Vector3(deck.x, 0, deck.z));
     }
     edgeRail(city, deck);
   }

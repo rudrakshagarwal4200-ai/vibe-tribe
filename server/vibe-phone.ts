@@ -1,8 +1,10 @@
 import {
   PHONE_NUMBER_PATTERN,
   PHONE_RING_MS,
+  PHONE_TEXT_LIMIT,
   type PhoneClientMessage,
   type PhoneServerMessage,
+  type PhoneTextMessage,
   type PhoneVoiceRoute,
 } from '../shared/vibe-phone.ts';
 import type { Player } from '../shared/types.ts';
@@ -20,11 +22,13 @@ export class PhoneDirectory {
   private idsByNumber = new Map<string, string>();
   private calls = new Map<string, Call>();
   private nextDial = new Map<string, number>();
+  private nextText = new Map<string, number>();
 
   constructor(
     private player: (id: string) => Pick<Player, 'name' | 'deadUntil'> | undefined,
     private send: (id: string, message: PhoneServerMessage) => void,
     private now = Date.now,
+    private sendText: (id: string, message: PhoneTextMessage) => void = () => {},
   ) {}
 
   connect(id: string): string {
@@ -48,6 +52,7 @@ export class PhoneDirectory {
     if (number) this.idsByNumber.delete(number);
     this.numbersById.delete(id);
     this.nextDial.delete(id);
+    this.nextText.delete(id);
     const call = this.calls.get(id);
     if (call) this.finish(call, 'The other resident disconnected.');
   }
@@ -58,6 +63,10 @@ export class PhoneDirectory {
     if (!this.numbersById.has(id) || !this.available(id)) return;
     if (message.type === 'phone-dial') {
       this.dial(id, message.number, now);
+      return;
+    }
+    if (message.type === 'phone-text') {
+      this.text(id, message, now);
       return;
     }
     const call = this.calls.get(id);
@@ -89,6 +98,35 @@ export class PhoneDirectory {
   private available(id: string): boolean {
     const player = this.player(id);
     return !!player && !player.deadUntil;
+  }
+
+  private text(id: string, message: Extract<PhoneClientMessage, { type: 'phone-text' }>, now: number): void {
+    if ((this.nextText.get(id) ?? 0) > now) {
+      this.sendText(id, { type: 'phone-text-error', message: 'Wait a moment before sending again.' });
+      return;
+    }
+    this.nextText.set(id, now + 700);
+    const text = typeof message.text === 'string' ? message.text.trim() : '';
+    const recipient = typeof message.number === 'string' ? this.idsByNumber.get(message.number) : undefined;
+    const sender = this.player(id);
+    const peer = recipient && this.player(recipient);
+    const from = this.numbersById.get(id);
+    if (!sender || !from) return;
+    if (!text || text.length > PHONE_TEXT_LIMIT || /[\u0000-\u001f\u007f]/u.test(text)) {
+      this.sendText(id, { type: 'phone-text-error', message: 'Enter a message of up to 240 characters.' });
+      return;
+    }
+    if (!recipient || !peer || peer.deadUntil || recipient === id || (message.peerId && message.peerId !== recipient)) {
+      this.sendText(id, { type: 'phone-text-error', message: 'This resident is unavailable.' });
+      return;
+    }
+    const receipt = { type: 'phone-text', id: crypto.randomUUID(), text } as const;
+    this.sendText(id, {
+      ...receipt, direction: 'sent', peerId: recipient, peerName: peer.name, peerNumber: message.number,
+    });
+    this.sendText(recipient, {
+      ...receipt, direction: 'received', peerId: id, peerName: sender.name, peerNumber: from,
+    });
   }
 
   private dial(id: string, number: string, now: number): void {

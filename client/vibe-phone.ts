@@ -5,16 +5,21 @@ import {
   type PhoneCall,
   type PhoneClientMessage,
   type PhoneServerMessage,
+  type PhoneTextMessage,
 } from '../shared/vibe-phone.ts';
+import { PhoneMessages } from './phone-messages.ts';
 import type { VoiceStatus } from './voice.ts';
 import './vibe-phone.css';
 
 interface PhoneOptions {
-  send: (message: PhoneClientMessage) => void;
+  send: (message: PhoneClientMessage) => boolean;
   onOpenChange: (open: boolean) => void;
+  onUnreadChange: (count: number) => void;
   enableMicrophone: () => void;
   disableMicrophone?: () => void;
 }
+
+type PhonePage = 'calls' | 'messages' | 'roadside' | 'quests';
 
 const keypadLabels = ['', '', 'ABC', 'DEF', 'GHI', 'JKL', 'MNO', 'PQRS', 'TUV', 'WXYZ'];
 const keypad = keypadLabels
@@ -49,6 +54,8 @@ export class VibePhone {
   private micStatus: HTMLElement;
   private micButton: HTMLButtonElement;
   private closeButton: HTMLButtonElement;
+  private page: PhonePage = 'calls';
+  private messages: PhoneMessages;
 
   constructor(private options: PhoneOptions) {
     this.root.className = 'vibe-phone';
@@ -63,6 +70,12 @@ export class VibePhone {
           <div><small>MY NUMBER</small><span data-phone-number></span></div>
           <button class="vibe-phone__close" data-phone-action="close" type="button" aria-label="Close phone">×</button>
         </header>
+        <nav class="vibe-phone__apps" aria-label="Phone apps">
+          <button type="button" data-phone-page="calls">Calls</button>
+          <button type="button" data-phone-page="messages">Messages<span data-phone-unread hidden></span></button>
+          <button type="button" data-phone-page="roadside">Roadside</button>
+          <button type="button" data-phone-page="quests">Quests</button>
+        </nav>
         <div class="vibe-phone__screen">
           <div data-phone-dialer>
             <div class="vibe-phone__display">
@@ -91,6 +104,9 @@ export class VibePhone {
             <button class="vibe-phone__end-button" type="button" data-phone-action="hangup" hidden></button>
           </div>
           <p class="vibe-phone__notice" role="status" data-phone-notice></p>
+          <div data-phone-panel="messages" hidden></div>
+          <div data-phone-panel="roadside" hidden></div>
+          <div data-phone-panel="quests" hidden></div>
         </div>
         <footer class="vibe-phone__footer">
           <span data-phone-mic-status>Connecting voice…</span>
@@ -112,13 +128,21 @@ export class VibePhone {
     this.micStatus = this.root.querySelector('[data-phone-mic-status]')!;
     this.micButton = this.root.querySelector('[data-phone-action="microphone"]')!;
     this.closeButton = this.root.querySelector('[data-phone-action="close"]')!;
+    const unread = this.root.querySelector<HTMLElement>('[data-phone-unread]')!;
+    this.messages = new PhoneMessages(this.panel('messages'), options.send, (count) => {
+      unread.textContent = String(count);
+      unread.hidden = count === 0;
+      options.onUnreadChange(count);
+    });
     this.root.addEventListener('click', (event) => {
-      const action = (event.target as HTMLElement).closest<HTMLElement>('[data-phone-action]')?.dataset
-        .phoneAction;
+      const button = (event.target as Element).closest<HTMLButtonElement>('button');
+      const page = button?.dataset.phonePage as PhonePage | undefined;
+      if (page) this.showPage(page);
+      const action = button?.dataset.phoneAction;
       if (action) this.activate(action);
     });
     this.root.addEventListener('keydown', (event) => {
-      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
       if (event.key === 'Tab') {
         const controls = [...this.root.querySelectorAll<HTMLButtonElement>('button:enabled')].filter(
           (button) => button.getClientRects().length > 0,
@@ -130,6 +154,7 @@ export class VibePhone {
         }
         return;
       }
+      if (event.key !== 'Escape' && (this.page !== 'calls' || this.call)) return;
       const action =
         event.key === 'Escape'
           ? 'close'
@@ -144,6 +169,7 @@ export class VibePhone {
       this.activate(action);
     });
     this.renderDigits();
+    this.showPage('calls');
     document.body.append(this.root);
   }
 
@@ -160,6 +186,7 @@ export class VibePhone {
     if (open === this.isOpen || (open && !this.number)) return;
     if (open && document.activeElement instanceof HTMLElement) this.opener = document.activeElement;
     this.root.hidden = !open;
+    this.messages.setVisible(open && this.page === 'messages');
     this.options.onOpenChange(open);
     if (open) this.closeButton.focus({ preventScroll: true });
     else {
@@ -173,14 +200,13 @@ export class VibePhone {
     const focusInPhone = this.root.contains(document.activeElement);
     this.call = message.call;
     this.notice.textContent = message.message ?? '';
-    this.dialer.hidden = !!this.call;
-    this.callScreen.hidden = !this.call;
+    this.showPage(this.call?.state === 'incoming' ? 'calls' : this.page);
     if (!this.call) {
       if (wasCalling) {
         this.digits = '';
         this.renderDigits();
       }
-      if (focusInPhone) this.closeButton.focus({ preventScroll: true });
+      if (focusInPhone && wasCalling && this.page === 'calls') this.closeButton.focus({ preventScroll: true });
       return;
     }
     const { state, peerName, peerNumber } = this.call;
@@ -197,9 +223,29 @@ export class VibePhone {
       this.answerControls
         .querySelector<HTMLButtonElement>('[data-phone-action="answer"]')
         ?.focus({ preventScroll: true });
-    } else if (focusInPhone) {
+    } else if (focusInPhone && this.page === 'calls') {
       this.endButton.focus({ preventScroll: true });
     }
+  }
+
+  receiveText(message: PhoneTextMessage): void {
+    this.messages.receive(message);
+  }
+
+  panel(page: Exclude<PhonePage, 'calls'>): HTMLElement {
+    return this.root.querySelector('[data-phone-panel="' + page + '"]')!;
+  }
+
+  private showPage(page: PhonePage): void {
+    this.page = page;
+    this.dialer.hidden = page !== 'calls' || !!this.call;
+    this.callScreen.hidden = page !== 'calls' || !this.call;
+    this.notice.hidden = page !== 'calls';
+    for (const tab of this.root.querySelectorAll<HTMLButtonElement>('[data-phone-page]'))
+      tab.setAttribute('aria-pressed', String(tab.dataset.phonePage === page));
+    for (const panel of this.root.querySelectorAll<HTMLElement>('[data-phone-panel]'))
+      panel.hidden = panel.dataset.phonePanel !== page;
+    this.messages.setVisible(this.isOpen && page === 'messages');
   }
 
   setVoiceStatus(status: VoiceStatus): void {
@@ -239,10 +285,10 @@ export class VibePhone {
     this.setNumber();
     this.digits = '';
     this.renderDigits();
-    this.dialer.hidden = false;
-    this.callScreen.hidden = true;
     this.call = null;
     this.notice.textContent = '';
+    this.messages.reset();
+    this.showPage('calls');
   }
 
   private activate(action: string): void {

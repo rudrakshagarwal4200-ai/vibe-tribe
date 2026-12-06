@@ -201,8 +201,9 @@ export function createDistrictMap(upper = false): HTMLCanvasElement {
   for (const [label, x, z] of [
     ['AIRPORT ISLAND', 0, -284],
     ['UNION AIRPORT', 12, -228],
-    ['MEETUP ISLAND', 221, -31],
-    ['THE CLOUD TABLE', 223, 24],
+    ['QUEST ISLAND', 206, -40],
+    ['MEETUP COMMONS', 234, -14],
+    ['THE CLOUD TABLE', 218, 24],
     ['TOURNAMENT ISLAND', -214, -28],
     ['SOUTHWATCH BAZAAR', -11, 246],
     ['MAINLAND AIRFIELD', -110, -38],

@@ -3,9 +3,11 @@ import { PLAYER_ID_PATTERN, VOICE_ID_BYTES } from './voice.ts';
 export const PHONE_NUMBER_LENGTH = 7;
 export const PHONE_NUMBER_PATTERN = /^555\d{4}$/;
 export const PHONE_RING_MS = 25_000;
+export const PHONE_TEXT_LIMIT = 240;
 
 export type PhoneClientMessage =
   | { type: 'phone-dial'; number: string }
+  | { type: 'phone-text'; number: string; text: string; peerId?: string }
   | { type: 'phone-answer' | 'phone-decline' | 'phone-hangup'; callId: string };
 
 export interface PhoneCall {
@@ -23,6 +25,18 @@ export interface PhoneServerMessage {
   call: PhoneCall | null;
   message?: string;
 }
+
+export type PhoneTextMessage =
+  | { type: 'phone-text-error'; message: string }
+  | {
+      type: 'phone-text';
+      id: string;
+      peerId: string;
+      peerName: string;
+      peerNumber: string;
+      direction: 'sent' | 'received';
+      text: string;
+    };
 
 export function formatPhoneNumber(number: string): string {
   return number.length > 3 ? `${number.slice(0, 3)} ${number.slice(3)}` : number;
