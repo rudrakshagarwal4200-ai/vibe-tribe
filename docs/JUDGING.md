@@ -1,6 +1,6 @@
 # Vibe Tribe hackathon walkthrough
 
-Open the [hosted hackathon build](https://vibe-tribe-hackathon.apps.breezedeploy.dev/) in Chrome to explore the district. BreezeDeploy locked event uploads at the deadline on December 6, 2026. For the AI chat, private 3D room preview, and project links described below, [run this checkout locally](../README.md#run-locally).
+Open the hosted game in Chrome to explore the district and try Room Studio. [Play Vibe Tribe](https://vibe-tribe-hackathon.apps.breezedeploy.dev/)
 
 Choose **Guest** to look around or **Create account** to keep your resident and possessions when you sign in again. Click the resident handbook that appears when you join. Its seven pages teach the controls, quests, money, islands, Room Studio, and the space and sea expeditions.
 
