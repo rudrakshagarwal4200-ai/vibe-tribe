@@ -106,7 +106,7 @@ function bridgeModel(city: City, bridge: SkyBridge): void {
     box(mark, 0.064, 0, 1.65, 0.025, 0.13, '#d2b988');
   for (const side of [-1, 1]) {
     const outer = side * (bridge.width / 2 - 0.12);
-    box(midpoint, 0.035, side * 4.22, length, 0.07, 1.35, 'pavement');
+    box(midpoint, -0.05, side * 4.22, length, 0.24, 1.35, 'pavement');
     box(midpoint, 0.13, outer, length, 0.24, 0.29, stone);
     for (const y of [0.55, 1.12]) box(midpoint, y, outer, length, 0.12, 0.22, finish);
     for (let along = bridge.start + 1; along < bridge.end; along += 2.35)

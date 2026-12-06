@@ -2,6 +2,8 @@ import { BUILDINGS, HOUSES, houseFor, houseRoof, localBox, toWorld } from './map
 import type { Box } from './types.ts';
 import { showcaseRoom } from './showcase.ts';
 
+export { STUDIO_PROJECT_URL_LIMIT, validStudioProjectUrl } from './studio-project-url.ts';
+
 export const STUDIO_SLOTS = ['front-left', 'front-right', 'left-wall', 'right-wall'] as const;
 export const STUDIO_LAYOUT_LIMIT = 32;
 export const STUDIO_DECOR = ['plant', 'lamp', 'shelf', 'sign', 'terminal'] as const;
@@ -95,6 +97,7 @@ export interface StudioDecor {
 export interface StudioProposal {
   title: string;
   description: string;
+  projectUrl?: string;
   decor: StudioDecor[];
   layout?: StudioLayoutPiece[];
 }

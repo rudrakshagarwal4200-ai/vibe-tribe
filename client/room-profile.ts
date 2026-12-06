@@ -1,5 +1,6 @@
 import '@fontsource-variable/space-grotesk';
 import './room-profile.css';
+import { validStudioProjectUrl } from '../shared/studio-project-url.ts';
 import type { StudioRoom } from '../shared/vibe-studio.ts';
 
 const room = new URLSearchParams(location.search).get('room') ?? '';
@@ -29,6 +30,17 @@ try {
   add(details, 'p', `${profile.houseName} · ${profile.ownerName}`).className = 'profile-overline';
   add(details, 'h1', profile.proposal.title);
   add(details, 'p', profile.proposal.description).className = 'profile-description';
+  const { projectUrl } = profile.proposal;
+  if (validStudioProjectUrl(projectUrl)) {
+    const project = document.createElement('a');
+    project.className = 'profile-project-link';
+    project.href = projectUrl;
+    project.target = '_blank';
+    project.rel = 'noopener noreferrer';
+    project.textContent = 'Visit project';
+    project.setAttribute('aria-label', 'Visit project (opens in a new tab)');
+    details.append(project);
+  }
   if (profile.imageUrl) {
     const artwork = document.createElement('img');
     artwork.src = profile.imageUrl;

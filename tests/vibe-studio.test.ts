@@ -13,6 +13,7 @@ import type { StudioClientMessage, StudioProposal, StudioServerMessage } from '.
 import {
   STUDIO_CAR_RECIPE,
   STUDIO_CRAFT_PARTS,
+  STUDIO_PROJECT_URL_LIMIT,
   STUDIO_VEHICLE_RECIPES,
   studioVolume,
   type StudioVehicleCategory,
@@ -128,6 +129,39 @@ test('studio enforces ownership and keeps the approved revision public through l
   assert.equal(game.studio.view(resident.id).owned?.note, 'Revise the title.');
   assert.equal(send(resident.id, { action: 'revoke-key', house })?.ok, true);
   assert.equal(game.studio.keyOwner(key!), undefined);
+});
+
+test('the optional project link stays private until approval and persists across world restores', () => {
+  const { game, resident, customer, admin, house, send } = setup();
+  const save = (projectUrl: unknown) =>
+    send(resident.id, { action: 'save-draft', house, proposal: { ...studioFixture, projectUrl } });
+  for (const unsafe of [
+    '', null, 42, 'http://example.org', 'javascript:void(0)', '//example.org',
+    'https:///example.org', 'https://name:password@example.org', 'https://@example.org',
+    'https://example.org/a b', 'https://example.org/a\nb', 'https://example.org\\another.org',
+    'https://example.org/' + 'a'.repeat(STUDIO_PROJECT_URL_LIMIT),
+  ]) {
+    assert.equal(save(unsafe)?.ok, false, String(unsafe));
+  }
+  const projectUrl = 'HTTPS://example.org/workshop?demo=true#preview';
+  assert.equal(save(projectUrl)?.ok, true);
+  assert.equal(game.studio.view(resident.id).owned?.draft?.projectUrl, projectUrl);
+  assert.equal(send(resident.id, { action: 'submit', house })?.ok, true);
+  let revision = game.studio.view(admin.id).review[0];
+  assert.equal(revision.proposal.projectUrl, projectUrl);
+  assert.equal(game.studio.published(house), undefined);
+  assert.equal(JSON.stringify(game.studio.view(customer.id)).includes(projectUrl), false);
+  const restore = () => new Game({ vibeTribe: true, world: parseWorld(serializeWorld(game.exportWorld())) });
+  assert.equal(restore().studio.view(resident.id).owned?.draft?.projectUrl, projectUrl);
+  assert.equal(send(admin.id, { action: 'review', house, revision: revision.revision, approve: true })?.ok, true);
+  assert.equal(restore().studio.published(house)?.proposal.projectUrl, projectUrl);
+  assert.equal(send(resident.id, { action: 'save-draft', house, proposal: studioFixture })?.ok, true);
+  assert.equal(send(resident.id, { action: 'submit', house })?.ok, true);
+  assert.equal(game.studio.published(house)?.proposal.projectUrl, projectUrl);
+  revision = game.studio.view(admin.id).review[0];
+  assert.equal(revision.proposal.projectUrl, undefined);
+  assert.equal(send(admin.id, { action: 'review', house, revision: revision.revision, approve: true })?.ok, true);
+  assert.deepEqual(restore().studio.published(house)?.proposal, studioFixture);
 });
 
 test('houses are hollow to the roof and approved Studio layouts persist as solid geometry', () => {
@@ -585,6 +619,7 @@ test(
       assert.match(await workerCode.text(), /class World extends DurableObject/);
       const template = await (await get('/api/studio', key)).json();
       assert.match(template.rules, /read-only/);
+      assert.match(template.rules, /projectUrl/);
       assert.equal(template.template.artSheet, '/vibe-tribe-room-template.pdf');
       const pdf = await get(template.template.artSheet, key);
       assert.equal(pdf.headers.get('Content-Type'), 'application/pdf');
@@ -596,7 +631,9 @@ test(
       assert.match(negotiated.result.instructions, /read-only reference/);
       assert.equal((await mcp('notifications/initialized')).status, 202);
       const tools = await (await mcp('tools/list', {}, 2)).json();
-      assert.ok(tools.result.tools.some(({ name }: { name: string }) => name === 'save_room_draft'));
+      const saveTool = tools.result.tools.find(({ name }: { name: string }) => name === 'save_room_draft');
+      assert.equal(saveTool.inputSchema.properties.projectUrl.maxLength, STUDIO_PROJECT_URL_LIMIT);
+      assert.equal(saveTool.inputSchema.required.includes('projectUrl'), false);
       assert.equal(tools.result.tools.find(({ name }: { name: string }) => name === 'read_project_file').annotations.readOnlyHint, true);
       const listed = await (await mcp('tools/call', { name: 'list_project_files' }, 3)).json();
       assert.deepEqual(listed.result.structuredContent.files, manifest.files);
@@ -613,12 +650,18 @@ test(
       assert.equal(unknownTool.error.code, -32602);
       const firstReview = wait<Extract<StudioServerMessage, { type: 'studio-state' }>>(adminSocket, 'studio-state');
       const adminNotice = wait<{ text: string }>(adminSocket, 'notice');
+      const firstLink = 'https://example.org/wren';
       const saved = await (
-        await mcp('tools/call', { name: 'save_room_draft', arguments: studioFixture }, 7)
+        await mcp('tools/call', {
+          name: 'save_room_draft',
+          arguments: { ...studioFixture, projectUrl: firstLink },
+        }, 7)
       ).json();
       assert.equal(saved.result.structuredContent.status, 'submitted');
       assert.match((await adminNotice).text, /awaiting your approval/);
-      const first = (await firstReview).studio.review[0].revision;
+      const firstDraft = (await firstReview).studio.review[0];
+      assert.equal(firstDraft.proposal.projectUrl, firstLink);
+      const first = firstDraft.revision;
       assert.equal((await get(profile)).status, 404);
       assert.equal((await send(visitorSocket, 'review', { approve: true, revision: first })).ok, false);
       assert.equal((await get('/api/studio', key, {
@@ -627,6 +670,7 @@ test(
       const revision = {
         ...studioFixture,
         title: 'Wren Motor Works',
+        projectUrl: 'https://example.org/motor-works',
         layout: [{ x: -3, y: 2.08, z: 0, w: 2, h: 4, d: 0.25, color: '#766149' }],
       };
       const secondReview = wait<Extract<StudioServerMessage, { type: 'studio-state' }>>(adminSocket, 'studio-state');
@@ -636,7 +680,9 @@ test(
         body: JSON.stringify({ action: 'save-draft', proposal: revision }),
       });
       assert.equal(rest.status, 200);
-      assert.equal((await rest.json()).workspace.status, 'submitted');
+      const { workspace } = await rest.json();
+      assert.equal(workspace.status, 'submitted');
+      assert.equal(workspace.draft.projectUrl, revision.projectUrl);
       const second = (await secondReview).studio.review[0].revision;
       assert.notEqual(second, first);
       const stale = await send(adminSocket, 'review', { approve: true, revision: first });
@@ -655,6 +701,7 @@ test(
       assert.deepEqual(await upload.json(), { house, status: 'submitted', hasImage: true });
       const latest = (await awaitingReview).studio.review[0];
       assert.notEqual(latest.revision, second);
+      assert.equal(latest.proposal.projectUrl, revision.projectUrl);
       assert.equal((await get(profile + '/image')).status, 404);
       const preview = `/api/studio/image/${house}`;
       assert.equal((await get(preview, stranger.token)).status, 404);
@@ -674,6 +721,7 @@ test(
       );
       const published = await (await get(profile)).json();
       assert.equal(published.proposal.title, revision.title);
+      assert.equal(published.proposal.projectUrl, revision.projectUrl);
       assert.equal(published.profileUrl, `/profile.html?room=${house}`);
       assert.equal((await get(published.imageUrl)).headers.get('content-type'), 'image/png');
       assert.equal(JSON.stringify(await app.world()).includes(key), false);

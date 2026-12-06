@@ -2,6 +2,8 @@
 
 A multiplayer floating district with homes, island venues, and AI-assisted room design. Explore the bridges, meet other residents, and build a space of your own in Room Studio.
 
+[Play Vibe Tribe](https://vibe-tribe-hackathon.apps.breezedeploy.dev/) · [Hackathon walkthrough](docs/JUDGING.md)
+
 ![Vibe Tribe's multiplayer district](public/social-card.png)
 
 ## Run locally
@@ -17,7 +19,9 @@ Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in o
 
 ## Room Studio
 
-Occupy a house, then open **Room Studio**. Choose **OpenAI**, **Gemini**, or a district-configured **MCP server** to generate a private draft in the game. To connect an external agent or upload artwork, expand **Connect an agent or upload artwork**. Create a room key, copy the MCP address, and enter the key in your agent as a Bearer token. A district admin must approve drafts before they become public.
+Occupy a house, then open **Room Studio**. Add a project website under **Edit manually** so visitors can discover your work from its approved public room profile. Connect **OpenAI**, **Gemini**, or a district-configured **MCP server** to open a design chat. Describe changes, then choose **View draft in house** to walk through your private preview.
+
+To connect an external agent or upload artwork, expand **Connect an agent or upload artwork**. Create a room key, copy the MCP address, and enter the key in your agent as a Bearer token. A district admin approves new public versions.
 
 See the [Vibe Tribe guide](docs/VIBE-TRIBE.md) for the REST API, PDF and PNG workflow, and island controls.
 

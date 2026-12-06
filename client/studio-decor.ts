@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import { studioLayoutBoxes, studioPlacement, type StudioRoom, type StudioDecor } from '../shared/vibe-studio.ts';
 import type { Block } from '../shared/types.ts';
 
+type SceneRoom = Pick<StudioRoom, 'house' | 'proposal'>;
+
 export class StudioDecorScene {
   private readonly items = new Map<string, { key: string; root: THREE.Group }>();
   private readonly layout = new THREE.Group();
   private layoutKey = '';
+  private published: readonly StudioRoom[] = [];
+  private preview?: SceneRoom;
+  private previewKey?: string;
   colliders: Block[] = [];
 
   constructor(private readonly scene: THREE.Scene) {
@@ -13,6 +18,22 @@ export class StudioDecorScene {
   }
 
   setRooms(rooms: readonly StudioRoom[]): void {
+    this.published = rooms;
+    this.colliders = rooms.flatMap(({ house, proposal }) => studioLayoutBoxes(house, proposal.layout ?? []));
+    this.renderRooms();
+  }
+
+  setPreview(room?: SceneRoom): void {
+    const key = room && JSON.stringify(room);
+    if (key === this.previewKey) return;
+    this.preview = room;
+    this.previewKey = key;
+    this.renderRooms();
+  }
+
+  private renderRooms(): void {
+    const preview = this.preview;
+    const rooms = preview ? [...this.published.filter(({ house }) => house !== preview.house), preview] : this.published;
     this.setLayout(rooms);
     const nextKeys = new Set<string>();
     for (const room of rooms) for (const item of room.proposal.decor) {
@@ -33,9 +54,9 @@ export class StudioDecorScene {
     for (const [key, { root }] of this.items) if (!nextKeys.has(key)) this.remove(key, root);
   }
 
-  private setLayout(rooms: readonly StudioRoom[]): void {
+  private setLayout(rooms: readonly SceneRoom[]): void {
     const layouts = rooms.filter((room) => room.proposal.layout?.length);
-    const key = JSON.stringify(layouts.map(({ house, revision }) => [house, revision]));
+    const key = JSON.stringify(layouts.map(({ house, proposal }) => [house, proposal.layout]));
     if (key === this.layoutKey) return;
     this.layoutKey = key;
     for (const child of [...this.layout.children]) {
@@ -45,13 +66,13 @@ export class StudioDecorScene {
       mesh.dispose();
       mesh.removeFromParent();
     }
-    this.colliders = layouts.flatMap(({ house, proposal }) => studioLayoutBoxes(house, proposal.layout!));
-    if (!this.colliders.length) return;
+    const geometry = layouts.flatMap(({ house, proposal }) => studioLayoutBoxes(house, proposal.layout!));
+    if (!geometry.length) return;
     const blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 }), this.colliders.length);
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 }), geometry.length);
     const transform = new THREE.Object3D();
     const color = new THREE.Color();
-    this.colliders.forEach((box, index) => {
+    geometry.forEach((box, index) => {
       transform.position.set(box.x, box.y, box.z);
       transform.scale.set(box.w, box.h, box.d);
       transform.updateMatrix();

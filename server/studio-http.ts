@@ -5,7 +5,7 @@ import { studioImage } from './studio-image.ts';
 import { boundedBytes, MCP_VERSION, studioTemplate } from './studio-integrations.ts';
 import { sourceFiles, sourceLines, sourceText } from './studio-source.ts';
 import { StudioError } from './vibe-studio.ts';
-import { STUDIO_ART_SHEET } from '../shared/vibe-studio.ts';
+import { STUDIO_ART_SHEET, STUDIO_PROJECT_URL_LIMIT } from '../shared/vibe-studio.ts';
 
 const json = (value: unknown, status = 200, headers?: Record<string, string>) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -24,7 +24,7 @@ const body = async (request: Request) => {
     throw new StudioError('Send application/json.');
   const bytes = await boundedBytes(
     request.body,
-    8192,
+    16 * 1024,
     AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
   );
   try {
@@ -39,6 +39,7 @@ const body = async (request: Request) => {
 const sourceRoute = '/api/studio/source';
 const agentRules =
   'Use application source as read-only reference. Draft decorations, layout blocks and supported room apps for the house linked to this key. ' +
+  'Include projectUrl when the resident supplies an absolute HTTPS project link. ' +
   'Each agent save creates a private review request. A district administrator decides what gets published.';
 const readOnly = { readOnlyHint: true };
 const tools = [
@@ -85,6 +86,12 @@ const tools = [
       properties: {
         title: { type: 'string' },
         description: { type: 'string' },
+        projectUrl: {
+          type: 'string',
+          maxLength: STUDIO_PROJECT_URL_LIMIT,
+          pattern: '^[Hh][Tt][Tt][Pp][Ss]://[^/?#@]+(?:[/?#]|$)',
+          description: 'Optional absolute HTTPS project link without embedded credentials or whitespace.',
+        },
         decor: { type: 'array', items: { type: 'object' } },
         layout: { type: 'array', items: { type: 'object' } },
       },

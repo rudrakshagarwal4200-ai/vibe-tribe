@@ -384,6 +384,11 @@ ui.onMenu = () => {
 };
 ui.studio.send = send;
 ui.studio.sessionToken = () => accountToken ?? browserStorage.get('token') ?? undefined;
+ui.studio.applyPreview = (draft) => studioDecor.setPreview(draft);
+ui.studio.enterPreview = (name) => {
+  ui.close();
+  ui.notice('Private draft preview for ' + name + ' is on. Return to Room Studio to show the published room.');
+};
 ui.studio.drive = (id) => {
   action('vehicle-summon', id);
   ui.close();

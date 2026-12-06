@@ -8,6 +8,7 @@ import {
   STUDIO_SLOTS,
   STUDIO_LAYOUT_LIMIT,
   studioLayoutFits,
+  validStudioProjectUrl,
   STUDIO_VEHICLE_RECIPES,
   type StudioCar,
   type StudioCraftPart,
@@ -147,9 +148,10 @@ function validWorkshop(value: unknown): value is StudioWorkshopInventory {
 export function validProposal(value: unknown): value is StudioProposal {
   if (
     !record(value) ||
-    !only(value, ['title', 'description', 'decor', 'layout']) ||
+    !only(value, ['title', 'description', 'projectUrl', 'decor', 'layout']) ||
     !plain(value.title, 48, 1) ||
     !plain(value.description, 240) ||
+    (value.projectUrl !== undefined && !validStudioProjectUrl(value.projectUrl)) ||
     !Array.isArray(value.decor) ||
     value.decor.length > STUDIO_SLOTS.length ||
     (value.layout !== undefined &&

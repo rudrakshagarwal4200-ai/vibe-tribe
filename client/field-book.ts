@@ -52,9 +52,9 @@ const chapters = [
     alt: 'The Configure room button at an occupied home',
     steps: [
       'Use an open house’s entrance ring to claim it. Open <strong>Configure room</strong> at the entrance or the mainframe inside.',
-      'In <strong>Connect an agent or upload artwork</strong>, create a room key. Give the agent the MCP address and the key as its Bearer token.',
-      'The agent reads the room template and project source, then saves a private decoration draft. The admin approves it under <strong>Room reviews</strong> before it appears in the game.',
-      'The same key works with the REST API. For artwork, download the PDF brief and upload a transparent PNG up to 512 × 512 and 160 KB.',
+      'Under <strong>Edit manually</strong>, add your project website. After approval, visitors can open your shareable room profile and choose <strong>Visit project</strong>.',
+      'Enter an AI provider key to open the chat. Describe a change, then choose <strong>View draft in house</strong> to see the new decor.',
+      'Connect an external agent with a room key. MCP, REST, and transparent PNG uploads save private revisions for <strong>Admin panel → Room reviews</strong>.',
     ],
   },
   {

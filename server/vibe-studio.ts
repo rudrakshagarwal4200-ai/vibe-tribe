@@ -197,7 +197,7 @@ export class VibeStudio {
   private workspaceFor(house: string, resident: string) {
     const room = this.room(house);
     const project = showcaseRoom(house);
-    const draft = room?.draft?.proposal ?? room?.approved?.proposal ?? (project && SHOWCASE_INTERIORS[project.id]) ?? null;
+    const draft = room?.draft?.proposal ?? this.published(house)?.proposal ?? null;
     return {
       house,
       houseName: project?.name ?? houseFor(house)!.name,
@@ -234,7 +234,7 @@ export class VibeStudio {
     if (!project || !proposal) return;
     return {
       house, houseName: project.name, ownerName: 'Brand Showcase',
-      revision: 'showcase-starter-1', proposal, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
+      revision: 'showcase-starter-1', proposal: { ...proposal, projectUrl: project.url }, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
     };
   }
 
@@ -383,7 +383,7 @@ export class VibeStudio {
 
   generationTicket(resident: string, target: unknown) {
     const house = this.owner(resident, target);
-    return { house, version: this.revision.get(house) ?? 0 };
+    return { house, version: this.revision.get(house) ?? 0, current: this.workspaceFor(house, resident).draft ?? undefined };
   }
 
   partGenerationTicket(resident: string, target: unknown, part: unknown, category: unknown = 'car') {
@@ -471,11 +471,12 @@ export class VibeStudio {
 
   private notifyReview(house: string): void {
     const admin = this.game.options.adminProfileId;
+    const name = showcaseRoom(house)?.name ?? houseFor(house)?.name ?? house;
     if (admin && this.game.players.get(admin)?.admin)
       this.game.onEvent({
         type: 'notice',
         tone: 'info',
-        text: 'New room changes for ' + houseFor(house)!.name + ' are awaiting your approval in Room Studio.',
+        text: 'New room changes for ' + name + ' are awaiting your approval in Room Studio.',
       }, admin);
   }
 

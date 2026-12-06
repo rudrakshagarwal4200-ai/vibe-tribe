@@ -16,6 +16,9 @@ The playable district measures 240 × 240 metres and contains 17 building shells
 
 ## Local play
 
+- **Resident handbook.** The illustrated book appears when a resident first joins on a browser. Click the cover and turn the pages. Choose **Enter district** when done or **Skip tutorial** to go straight into the game. Reopen it from **Controls → Open resident handbook**.
+- [Hackathon walkthrough](JUDGING.md) covers the online build, admin access, expeditions and the Room Studio demo.
+
 - **Drone view** opens from the gameplay shortcuts, the district map, or **K**. The angled camera frames all the islands. Drag or use the arrow keys to orbit. Select **Return to district** or press **K** or **Esc** to exit.
 - **Sign in** with your username and password when opening a new tab. Usernames can be 3–40 characters and support letters, numbers, spaces, dots, underscores, and hyphens.
 - **Admin panel** appears in the upper-right HUD for the signed-in district admin. Press **F3** to open daylight controls, Room Studio reviews, and Bank grants.
@@ -33,22 +36,28 @@ The playable district measures 240 × 240 metres and contains 17 building shells
 
 ## Connect an AI to Room Studio
 
-1. Occupy a house. At its entrance ring, choose **Configure room**. Inside, face the mainframe and press **E** to find the same button. **Room Studio** is also in the district menu. District admins can choose any of the ten project houses under **Room workspace**.
-2. Open **Connect an agent or upload artwork** and select **Create room key**. Grant the key only to agents you trust with this house’s private drafts. Replacing or revoking the key immediately cuts off the old connection.
-3. **MCP.** Use the copied `/api/studio/mcp` address with a Streamable HTTP client. Send the room key as an `Authorization: Bearer …` header. Call `room_template` for the measurements and supported room elements, then `save_room_draft`. Call `get_room_draft` to check the result.
-4. **API key.** Use the same Bearer header for `GET /api/studio` and `POST /api/studio` with `{"action":"save-draft","proposal":{…}}`. The proposal follows the same room template.
-5. **PDF and PNG.** Download the art brief for the agent and upload its transparent RGBA PNG. The limits are 512 × 512 pixels and 160 KB, with at least one transparent pixel. Agents can use an authenticated `GET /vibe-tribe-room-template.pdf` and send the raw PNG to `POST /api/studio/image` with `Content-Type: image/png`.
+Occupy a house and choose **Configure room** at its entrance ring. Inside, face the mainframe and press **E** for the same option. You can also open **Room Studio** from the district menu. District admins can choose any of the ten project houses under **Room workspace**. [Open the live game](https://vibe-tribe-hackathon.apps.breezedeploy.dev/)
 
-An agent can list the build’s application source with MCP `list_project_files` and read it with `read_project_file`. The equivalent GET-only API uses `/api/studio/source` and `/api/studio/source/<path>`. The room key permits source reads and private decoration proposals for its house. The source snapshot contains the application code and entry pages.
+### Design in the game
 
-MCP and API saves, **Build with AI**, and PNG uploads automatically put a private revision in the admin’s review queue. The admin gets an in-game notice and can use **Admin panel → Room reviews** to accept the revision or return it with a note. The last approved room stays public until a new revision is accepted. Use **Submit for review** for manually saved drafts.
+1. Under **Build with AI**, choose OpenAI or Gemini, enter your provider’s API key, and select **Open AI chat**. You can also use an MCP server configured for the district through `STUDIO_MCP_ENDPOINTS`. Room Studio keeps the credential in memory for your sign-in and clears it when you select **Disconnect AI** or sign out.
+2. Describe a design, then ask for follow-up changes in the same chat. The AI receives the room’s latest saved design with each request. The room template supports up to 32 colored blocks within the interior and keeps the entrance clear. You can also place blocks under **Edit manually → Custom 3D layout**.
+3. Select **View draft in house** and walk into the designed room to inspect the private 3D preview. The Studio closes so you can explore. Visitors and collisions use the approved design. Select **Show published room** to leave the preview.
+4. To attach a project to your room, add its full HTTPS address under **Edit manually → Project website**, save the draft, and select **Submit for review**. Agents can supply the same optional field as `projectUrl`. The approved public room profile shows a **Visit project** link.
 
-For Codex CLI, set `VIBE_ROOM_KEY` in its environment and run:
+### Connect an external agent
+
+1. Open **Connect an agent or upload artwork**, select **Create room key**, and copy the MCP address. Set the room key as the client’s Bearer token. The key grants source reads and access to private drafts for this house. Replace or revoke it from the same panel.
+2. In a Streamable HTTP client, call `room_template` for the dimensions and supported elements, `save_room_draft` to send a private revision for review, and `get_room_draft` to check it. The `list_project_files` and `read_project_file` tools provide read-only application source. The equivalent REST endpoints are `GET /api/studio/source` and `GET /api/studio/source/<path>`.
+3. The same key authorizes `GET /api/studio` and `POST /api/studio` with `{"action":"save-draft","proposal":{…}}`. Use `Authorization: Bearer …` with each request.
+4. Select **Download the PDF art brief** or fetch it with `GET /vibe-tribe-room-template.pdf` and the room key. Upload an RGBA PNG up to 512 × 512 pixels and 160 KB with at least one transparent pixel. For REST, send the raw PNG to `POST /api/studio/image` with `Content-Type: image/png` and the same key.
+
+For Codex CLI, set `VIBE_ROOM_KEY` in its environment and run the following command.
 
 ```powershell
-codex mcp add vibe-tribe --url http://localhost:8788/api/studio/mcp --bearer-token-env-var VIBE_ROOM_KEY
+codex mcp add vibe-tribe --url https://vibe-tribe-hackathon.apps.breezedeploy.dev/api/studio/mcp --bearer-token-env-var VIBE_ROOM_KEY
 ```
 
-**Build with AI** uses a separate provider credential. Enter an OpenAI or Gemini API key for one request, or choose an outbound Streamable HTTP provider listed in the Worker’s `STUDIO_MCP_ENDPOINTS` configuration. External agents can use the room MCP address without an outbound provider. Generated room layouts go straight to private review.
+### Review and publish
 
-The Room Studio template includes the selected building’s interior dimensions and entrance clearance. Use **Build with AI** or **Edit manually → Custom 3D layout** to place up to 32 colored solid blocks inside that volume. Walls, platforms, and other blocks become visible and collidable after approval. The project houses start with curated interiors approved through Room Studio. Their current public design stays visible while a new draft awaits review.
+AI chat, MCP and REST saves, and PNG uploads automatically queue a private revision. Select **Submit for review** after editing manually. The admin gets an in-game notice and can accept the submitted revision or return it with a note under **Admin panel → Room reviews**. The last approved room remains public until a new revision is approved. Showcase project houses start with a curated public interior.

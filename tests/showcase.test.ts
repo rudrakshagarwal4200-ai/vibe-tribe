@@ -69,7 +69,7 @@ test('all showcase interiors fit their room and an operator can update one witho
       studioLayoutBoxes(room.id, proposal.layout!).every((box) => box.y > room.y),
       room.name,
     );
-    assert.deepEqual(game.studio.published(room.id)?.proposal, proposal);
+    assert.deepEqual(game.studio.published(room.id)?.proposal, { ...proposal, projectUrl: room.url });
   }
   assert.equal(game.studio.view(curator.id).showcase?.length, 10);
   assert.equal(game.studio.view(visitor.id).showcase, undefined);

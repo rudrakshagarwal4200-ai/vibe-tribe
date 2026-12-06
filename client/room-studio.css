@@ -26,6 +26,14 @@
 .studio-build :is(input, select, textarea):focus,
 .studio-disclosure :is(input, select, textarea):focus { outline: 2px solid #f1c38d; outline-offset: 2px; }
 .studio-help { color: #b9ccc2; font-size: 0.88rem; }
+.studio-chat-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.studio-chat-bar p { font-weight: 650; color: #f5d19a; }
+.studio-chat-log { display: grid; gap: 10px; padding: 12px; margin: 0; max-height: 290px; overflow-y: auto; list-style: none; background: #10201b; border: 1px solid #77908455; border-radius: 9px; }
+.studio-chat-log:empty { display: none; }
+.studio-chat-log li { justify-self: start; max-width: min(94%, 460px); padding: 9px 12px; background: #243832; border-radius: 9px; }
+.studio-chat-log li[data-speaker='resident'] { justify-self: end; background: #304a3d; }
+.studio-chat-log strong { color: #efcd98; font-size: 0.8rem; }
+.studio-chat-log p { white-space: pre-wrap; }
 [data-mcp-field] .studio-help { margin-top: 0.4rem; }
 .studio-disclosure { display: block; }
 .studio-disclosure[open] > :not(summary) { margin-top: 0.8rem; }

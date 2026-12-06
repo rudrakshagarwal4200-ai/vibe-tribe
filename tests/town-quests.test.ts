@@ -11,9 +11,10 @@ import type { Player } from '../shared/types.ts';
 
 const EPOCH = 1_796_461_200_000;
 
-test('20 hosts and NPCs fill the main district and every satellite has 5 to 10', () => {
+test('the regular hosts and pedestrians cover the mainland and all satellite decks', () => {
   const populations = new Map<string, number>();
-  for (const { name, position } of TOWN_NPCS) {
+  for (const { name, position, event, quest } of TOWN_NPCS) {
+    if (event || quest) continue;
     const deck = deckAt(position.x, position.z);
     assert.ok(deck, name + ' starts on a deck');
     populations.set(deck.id, (populations.get(deck.id) ?? 0) + 1);

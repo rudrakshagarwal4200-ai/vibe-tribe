@@ -9,6 +9,18 @@ body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 84% 
 .portfolio h1 { margin: 0; line-height: .97; font-size: clamp(36px, 10vw, 90px); letter-spacing: -.07em; overflow-wrap: anywhere; }
 .profile-overline { color: #e6bb80; }
 .profile-description { color: #e7e8d7; max-width: 48ch; font-size: clamp(17px, 2.4vw, 22px); white-space: pre-line; overflow-wrap: anywhere; }
+.portfolio .profile-project-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  border-radius: 8px;
+  background: #f1cd94;
+  color: #172725;
+  text-decoration: none;
+}
+.profile-project-link:hover { background: #f6dfba; }
+.profile-project-link:focus-visible { outline: 2px solid #f1cd94; outline-offset: 4px; }
 .portfolio img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #15232088; border: 1px solid #75948766; border-radius: 20px; }
 .portfolio li { margin-block: 7px; }
 @media (max-width: 660px) { .portfolio article { grid-template-columns: 1fr; } }

@@ -490,9 +490,14 @@ export class World extends DurableObject<WorldEnv> {
         const partDesign = studio.savePartDesign(resident, ticket.house, part, design, category);
         report(true, 'Component design saved to your workshop.', partDesign);
       } else {
-        const proposal = await generateStudioProposal(...args, ticket.house);
+        const proposal = await generateStudioProposal(...args, ticket.house, ticket.current);
         if (!stillAuthorized()) return;
-        studio.saveDraft(resident, ticket.house, proposal, { expectedVersion: ticket.version, forReview: true });
+        const { projectUrl: _, ...decoration } = proposal;
+        const projectUrl = ticket.current?.projectUrl;
+        studio.saveDraft(resident, ticket.house, { ...decoration, ...(projectUrl && { projectUrl }) }, {
+          expectedVersion: ticket.version,
+          forReview: true,
+        });
         report(true, 'Private draft sent for administrator review.');
       }
     } catch (error) {
