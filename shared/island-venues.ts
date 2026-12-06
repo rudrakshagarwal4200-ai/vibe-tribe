@@ -145,6 +145,10 @@ export function venueBox(room: {
   front: number;
 }): Block[] {
   const { x, z, width, depth, height, front } = room;
+  const roofHeight = 0.36;
+  const wallWidth = 0.3;
+  const wallHeight = height - roofHeight;
+  const entrance = 2.8;
   const wall = (x: number, y: number, z: number, w: number, h: number, d: number): Block => ({
     x,
     y: (room.y ?? 0) + y,
@@ -155,18 +159,18 @@ export function venueBox(room: {
     material: 'collision',
   });
   return [
-    wall(x, height - 0.18, z, width, 0.36, depth),
-    wall(x - width / 2 + 0.15, height / 2, z, 0.3, height, depth),
-    wall(x + width / 2 - 0.15, height / 2, z, 0.3, height, depth),
-    wall(x, height / 2, z - front * (depth / 2 - 0.15), width, height, 0.3),
+    wall(x, height - roofHeight / 2, z, width, roofHeight, depth),
+    wall(x - (width - wallWidth) / 2, wallHeight / 2, z, wallWidth, wallHeight, depth),
+    wall(x + (width - wallWidth) / 2, wallHeight / 2, z, wallWidth, wallHeight, depth),
+    wall(x, wallHeight / 2, z - front * (depth - wallWidth) / 2, width - 2 * wallWidth, wallHeight, wallWidth),
     ...[-1, 1].map((side) =>
       wall(
-        x + (side * (width + 2.8)) / 4,
-        height / 2,
-        z + front * (depth / 2 - 0.15),
-        (width - 2.8) / 2,
-        height,
-        0.3,
+        x + side * (width + entrance - 2 * wallWidth) / 4,
+        wallHeight / 2,
+        z + front * (depth - wallWidth) / 2,
+        (width - entrance) / 2 - wallWidth,
+        wallHeight,
+        wallWidth,
       ),
     ),
   ];

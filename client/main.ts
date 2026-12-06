@@ -16,7 +16,6 @@ import { VibePhone } from './vibe-phone.ts';
 import { AirTravel } from './air-travel.ts';
 import { Shuttle } from './shuttle.ts';
 import { createCarFactory } from './car-model.ts';
-import { RoadTraffic } from './road-traffic.ts';
 import { DistrictVehicles } from './road-vehicle.ts';
 import * as THREE from 'three';
 import '@fontsource-variable/space-grotesk/wght.css';
@@ -192,7 +191,6 @@ const mission = new MissionControl(send, (running) => {
   }
 });
 const carModel = createCarFactory();
-const roadTraffic = new RoadTraffic(scene, carModel);
 const districtVehicles = new DistrictVehicles(scene, carModel);
 const airTravel = new AirTravel(scene, (blocked) => {
   if (blocked) releaseControls();
@@ -1415,7 +1413,6 @@ function frame(now: number): void {
   const renderWorld = missionFrame?.scene ?? scene;
   document.body.classList.toggle('air-world-camera', !!airCamera);
   townLife.update(serverNow(), view.position);
-  roadTraffic.update(serverNow(), view.position);
   ui.venues.update(serverNow(), view.position);
   shuttle.updateVisuals(serverNow(), dt);
   city.update(elapsed, dt, view.position);

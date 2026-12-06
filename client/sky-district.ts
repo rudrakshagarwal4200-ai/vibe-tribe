@@ -95,8 +95,9 @@ function bridgeModel(city: City, bridge: SkyBridge): void {
     city.box(eastWest ? along : across, y, eastWest ? across : along, eastWest ? w : d, h, eastWest ? d : w, finish);
   const point = (along: number, y: number, across: number) =>
     new THREE.Vector3(eastWest ? along : across, y, eastWest ? across : along);
-  box(midpoint, -0.74, 0, length, 1.48, bridge.width, '#655b55');
-  box(midpoint, -0.095, 0, length, 0.19, bridge.width - 0.14, 'pavement');
+  // Keep the structure under the walking surface, including at the island seams.
+  box(midpoint, -0.82, 0, length, 1.32, bridge.width, '#655b55');
+  box(midpoint, -0.07, 0, length, 0.24, bridge.width - 0.14, 'pavement');
   for (const side of [-1, 1]) {
     const outer = side * (bridge.width / 2 - 0.10);
     box(midpoint, 0.08, outer, length, 0.15, 0.28, '#978878');
