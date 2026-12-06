@@ -22,6 +22,8 @@ import { STUDIO_ART_SHEET, type StudioClientMessage, type StudioServerMessage } 
 type WorldEnv = Env & {
   ADMIN_TOKEN?: string;
   DISTRICT_ADMIN_PROFILE?: string;
+  DISTRICT_ADMIN_USERNAME?: string;
+  DISTRICT_ADMIN_PASSWORD_HASH?: string;
   ANALYTICS_READ_TOKEN?: string;
   SERVER_PASSWORD?: string;
   VIBE_TRIBE?: string;
@@ -143,6 +145,8 @@ export class World extends DurableObject<WorldEnv> {
         (id) => this.disconnect(id, 'Account session changed', false),
         (id) => this.moderation.banned(id),
       );
+      const { DISTRICT_ADMIN_PROFILE: adminId, DISTRICT_ADMIN_USERNAME: adminName, DISTRICT_ADMIN_PASSWORD_HASH: adminHash } = this.env;
+      if (adminId && adminName && adminHash) this.accounts.seedConfiguredAdmin(adminId, adminName, adminHash);
       this.game.onHouseClaim = () => this.checkpoint();
       this.game.onChat = (message) => this.observations.chat(message);
       this.game.onActivity = (activity) => this.observations.activity(activity);
@@ -717,6 +721,18 @@ export default {
   async fetch(request: Request, env: WorldEnv, ctx: ExecutionContext): Promise<Response> {
     try {
       const path = new URL(request.url).pathname;
+      const origin = request.headers.get('Origin');
+      const playerApi = path === '/api/status' || path === '/api/account' || path === STUDIO_ART_SHEET ||
+        path === '/api/studio' || path.startsWith('/api/studio/');
+      const cors = playerApi && origin && env.ALLOWED_ORIGINS.split(',').some((value) => value.trim() === origin);
+      const corsHeaders = cors ? {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
+        Vary: 'Origin',
+      } : undefined;
+      if (playerApi && request.method === 'OPTIONS')
+        return new Response(null, { status: cors ? 204 : 403, headers: corsHeaders });
       // Keep the ingress upload alive until forwarding settles, even when the object
       // rejects authorization before consuming the body. Cancellation stops the pump.
       if (request.body) {
@@ -730,6 +746,10 @@ export default {
           : await maybeMarkdown(request, await env.ASSETS.fetch(request));
       if (response.status === 101) return response;
       const secured = new Response(response.body, response);
+      if (corsHeaders) {
+        secured.headers.append('Vary', 'Origin');
+        secured.headers.set('Access-Control-Allow-Origin', corsHeaders['Access-Control-Allow-Origin']);
+      }
       secured.headers.set('X-Content-Type-Options', 'nosniff');
       secured.headers.set('Referrer-Policy', 'same-origin');
       secured.headers.set('X-Frame-Options', 'SAMEORIGIN');

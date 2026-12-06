@@ -552,9 +552,9 @@ for (const b of BUILDINGS) {
   shell(0, 0.04, 0, b.w, 0.08, b.d, 'floor');
   for (const sign of [-1, 1]) {
     shell(sign * (b.w / 2 - 0.2), eave / 2, 0, 0.4, eave, b.d);
-    shell(sign * (b.w + 1.65) / 4, eave / 2, b.d / 2 - 0.2, wing, eave, 0.4);
+    shell(sign * ((b.w + 1.65) / 4 - 0.2), eave / 2, b.d / 2 - 0.2, wing - 0.4, eave, 0.4);
   }
-  shell(0, eave / 2, -b.d / 2 + 0.2, b.w, eave, 0.4);
+  shell(0, eave / 2, -b.d / 2 + 0.2, b.w - 0.8, eave, 0.4);
   shell(0, (eave + 2.72) / 2, b.d / 2 - 0.2, 1.65, eave - 2.72, 0.4);
   // Thin collision strips follow the pitched roof without adding an interior slab.
   const strips = 20;

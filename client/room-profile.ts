@@ -21,7 +21,7 @@ copy.addEventListener('click', async () => {
 
 try {
   if (!/^[a-z0-9-]{1,80}$/.test(room)) throw new Error('This room is unavailable.');
-  const response = await fetch('/api/studio/profiles/' + encodeURIComponent(room));
+  const response = await fetch(gameUrl('/api/studio/profiles/' + encodeURIComponent(room)));
   if (!response.ok) throw new Error(response.status === 404 ? 'This room has no published profile yet.' : 'Could not load this room.');
   const profile: StudioRoom = await response.json();
   document.title = `${profile.proposal.title} · Vibe Tribe`;
@@ -47,3 +47,4 @@ try {
   content.hidden = false;
   copy.hidden = false;
 } catch (error) { status.textContent = error instanceof Error ? error.message : 'This room is unavailable.'; }
+import { gameUrl } from './game-origin.ts';

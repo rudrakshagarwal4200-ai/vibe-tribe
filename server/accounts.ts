@@ -64,6 +64,20 @@ export class Accounts {
     private disconnect: (id: string) => void,
     private banned: (id: string) => boolean,
   ) {}
+
+  seedConfiguredAdmin(id: string, username: string, passwordHash: string): void {
+    const account = { username, passwordHash };
+    if (!validAccount(account)) throw new Error('Invalid configured district administrator.');
+    const existing = [...this.game.profiles.values()].find(
+      (profile) => profile.id === id || profile.account?.username === username,
+    );
+    if (existing) {
+      if (existing.id !== id || existing.account?.username !== username)
+        throw new Error('Configured district administrator conflicts with an existing profile.');
+      return;
+    }
+    this.issue({ id, name: username, money: this.game.options.startingMoney, tokenHash: '' }, account);
+  }
   private limit(key: string, max: number) {
     const now = Date.now();
     for (const [id, value] of this.attempts) if (value.until <= now) this.attempts.delete(id);

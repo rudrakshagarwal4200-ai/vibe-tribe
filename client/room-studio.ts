@@ -157,7 +157,7 @@ export class RoomStudio {
     }
     if (studioAction === 'download-brief' && this.key) {
       try {
-        const response = await fetch(STUDIO_ART_SHEET, { headers: { Authorization: 'Bearer ' + this.key } });
+        const response = await fetch(gameUrl(STUDIO_ART_SHEET), { headers: { Authorization: 'Bearer ' + this.key } });
         if (!response.ok || response.headers.get('Content-Type') !== 'application/pdf') throw new Error();
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement('a');
@@ -176,7 +176,7 @@ export class RoomStudio {
       const preview = button.parentElement?.querySelector<HTMLImageElement>('[data-private-preview]');
       if (!token || !preview) return;
       try {
-        const response = await fetch('/api/studio/image/' + encodeURIComponent(target), { headers: { Authorization: 'Bearer ' + token } });
+        const response = await fetch(gameUrl('/api/studio/image/' + encodeURIComponent(target)), { headers: { Authorization: 'Bearer ' + token } });
         if (!response.ok) throw new Error('Preview unavailable.');
         const url = URL.createObjectURL(await response.blob());
         preview.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
@@ -261,7 +261,7 @@ export class RoomStudio {
         const file = values.get('png');
         if (!this.key || !(file instanceof File) || !file.size) return;
         try {
-          const r = await fetch('/api/studio/image', {
+          const r = await fetch(gameUrl('/api/studio/image'), {
             method: 'POST', headers: { 'Content-Type': 'image/png', Authorization: 'Bearer ' + this.key }, body: file,
           });
           const result = await r.json().catch(() => null) as { error?: string } | null;
@@ -417,7 +417,7 @@ export class RoomStudio {
     const agent = workspace ? `<details data-studio-section="agent" data-room="${e(workspace.house)}" class="studio-box studio-disclosure"><summary>Connect an agent or upload artwork</summary>
       <p>Use this address in your Streamable HTTP client and add the room key as its Bearer token. The key lets agents read the project source and draft decorations for this house.</p>
       <p class="studio-help">Agent and artwork saves go to the admin’s review queue. The approved room stays public until a new revision is accepted.</p>
-      <div class="studio-copy"><label>MCP address<input type="text" readonly value="${e(location.origin)}/api/studio/mcp"></label>
+      <div class="studio-copy"><label>MCP address<input type="text" readonly value="${e(gameUrl('/api/studio/mcp'))}"></label>
       <button type="button" data-studio-action="copy-address">Copy address</button></div>
       <div class="studio-actions">
         ${!this.key ? `<button type="button" data-studio-action="issue-key">${workspace.hasApiKey ? 'Replace room key' : 'Create room key'}</button>` : ''}
@@ -486,3 +486,4 @@ export class RoomStudio {
       ${slots}${view.owned ? `<form class="studio-form" data-studio-form="craft"><label>Vehicle name<input name="name" required maxlength="44"></label><div class="studio-form-grid">${STUDIO_CAR_RECIPE.map((part) => `<label>${e(recipe.parts[part].name)}<select name="${part}" required><option value="">Choose crafted component</option>${components.filter((item) => item.part === part && (item.category ?? 'car') === this.category).map((item) => `<option value="${e(item.id)}">${e(item.label)} · ${e(item.variant)}</option>`).join('')}</select></label>`).join('')}</div><button class="primary">Assemble ${e(recipe.name.toLowerCase())}</button></form>` : '<p>Occupy a house to generate designs, craft components and assemble vehicles.</p>'}</section>`;
   }
 }
+import { gameUrl } from './game-origin.ts';

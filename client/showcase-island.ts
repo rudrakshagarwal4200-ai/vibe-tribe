@@ -78,7 +78,7 @@ function pavilion(city: City, room: (typeof BRAND_ROOMS)[number]): void {
   }
   box(0, 0.025, 0, w, 0.05, d, 'floor');
   box(0, 0.026, facade + 2.1, 3.1, 0.038, 4.3, 'pavement');
-  box(0, (3.05 + h) / 2, facade - 0.15, w, h - 3.05, 0.31, color);
+  box(0, (3.05 + h) / 2, facade - 0.12, w, h - 3.05, 0.31, color);
   box(0, 3.03, bay, 3.0, 0.16, 0.34, copper);
   for (const side of [-1, 1]) {
     box(side * 1.47, 1.47, bay, 0.22, 2.94, 0.34, charcoal);
@@ -92,7 +92,7 @@ function pavilion(city: City, room: (typeof BRAND_ROOMS)[number]): void {
           ((i - 1) * w) / 3,
           h + (i + 1) * 0.24,
           0,
-          w / 3 + 0.12,
+          w / 3,
           (i + 1) * 0.48,
           d + 0.58,
           i === 1 ? color : charcoal,

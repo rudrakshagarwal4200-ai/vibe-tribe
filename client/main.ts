@@ -1,4 +1,6 @@
 import { accountSession, browserStorage } from './storage.ts';
+import { FieldBook } from './field-book.ts';
+import { gameUrl, gameSocket } from './game-origin.ts';
 import { districtPhase } from '../shared/district-clock.ts';
 import { StudioDecorScene } from './studio-decor.ts';
 import { addTownDevices, aimedTownDevice } from './town-media.ts';
@@ -68,6 +70,8 @@ import type {
 } from '../shared/types.ts';
 
 const ui = new UI();
+const fieldBook = new FieldBook();
+ui.onFieldBook = () => fieldBook.show();
 const tournament = new TournamentControls(send, (playing) => {
   if (playing) {
     ui.close(false);
@@ -299,7 +303,7 @@ beam.visible = false;
 scene.add(beam);
 const shotLines: { object: THREE.Line; until: number }[] = [];
 const locked = () => document.pointerLockElement === renderer.domElement;
-const cameraInputBlocked = () => Boolean(ui.menu || ui.chatOpen || phone.isOpen || theater.isOpen ||
+const cameraInputBlocked = () => Boolean(fieldBook.isOpen || ui.menu || ui.chatOpen || phone.isOpen || theater.isOpen ||
   mission.overridesMovement || airTravel.blocksControls || shuttle.selectorOpen || tournament.playing);
 const controlsActive = () => arrived && !recovering && !cameraInputBlocked() && (locked() || fallbackActive);
 const serverNow = () => Date.now() + clockOffset;
@@ -413,7 +417,7 @@ ui.onSettings();
 
 async function refreshStatus(): Promise<void> {
   try {
-    const response = await fetch('/api/status');
+    const response = await fetch(gameUrl('/api/status'));
     if (!response.ok) throw new Error();
     const status = await response.json();
     ui.serverName = status.name;
@@ -447,7 +451,7 @@ ui.onAccount = async (action, username, password) => {
   try {
     const guestToken =
       action === 'register' ? (browserStorage.get('token') ?? undefined) : undefined;
-    const response = await fetch('/api/account', {
+    const response = await fetch(gameUrl('/api/account'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, username, password, token: guestToken }),
@@ -470,7 +474,7 @@ ui.onSignOut = async () => {
   ui.setAccountBusy(true);
   try {
     if (ui.username) {
-      const response = await fetch('/api/account', {
+      const response = await fetch(gameUrl('/api/account'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'logout', token: accountToken }),
@@ -513,9 +517,7 @@ function connect(name: string, password: string, account: boolean, retry: boolea
   me = undefined;
   mouseDown = false;
   keys.clear();
-  const ws = (socket = new WebSocket(
-    `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`,
-  ));
+  const ws = (socket = new WebSocket(gameSocket('/ws')));
   let rejection = '';
   let welcomed = false;
   ws.addEventListener('open', () =>
@@ -669,6 +671,7 @@ function connect(name: string, password: string, account: boolean, retry: boolea
       accountSession.set();
     }
     tournament.receive({ type: 'tournament-state', phase: 'idle' });
+    fieldBook.reset();
     ui.venues.reset();
     ui.meetupGroup = null;
     ui.disconnected(
@@ -748,6 +751,7 @@ function receiveState(snapshot: Snapshot): void {
   }
   state = snapshot;
   me = p;
+  if (first && snapshot.districtClock && ui.menu === 'pause') fieldBook.welcomeResident(p.id, () => ui.close());
   mission.receive(snapshot.expedition, p);
   theater.setAdmin(Boolean(p.admin));
   theater.setNearby(insideTheater(p) && !mission.overridesMovement);
@@ -950,6 +954,7 @@ function aim(): AimTarget | undefined {
   return target;
 }
 document.addEventListener('keydown', (event) => {
+  if (fieldBook.isOpen) return;
   if (event.defaultPrevented || event.isComposing) return;
   if (tournament.playing) {
     tournament.key(event, true);

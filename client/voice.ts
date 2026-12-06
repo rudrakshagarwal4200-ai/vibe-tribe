@@ -160,9 +160,7 @@ export class ProximityVoice {
 
   private openSocket(): void {
     if (!this.ticket) return;
-    const socket = (this.socket = new WebSocket(
-      `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/voice`,
-    ));
+    const socket = (this.socket = new WebSocket(gameSocket('/voice')));
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => socket.send(JSON.stringify({ type: 'join', ticket: this.ticket }));
     socket.onmessage = ({ data }) => {
@@ -519,3 +517,4 @@ export class ProximityVoice {
     for (const id of this.peers.keys()) this.removeSpeaker(id);
   }
 }
+import { gameSocket } from './game-origin.ts';

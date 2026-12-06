@@ -101,6 +101,7 @@ export class UI {
   houseRequests: HouseRequestView[] = [];
   private townDialog?: Extract<GameEvent, { type: 'town-dialog' }>;
   onPhone: () => void = () => {};
+  onFieldBook: () => void = () => {};
   onDroneView: () => void = () => {};
   private droneAvailable = false;
   private lastMinimap = '';
@@ -953,7 +954,8 @@ export class UI {
       html = this.username
         ? `<div class="section-heading"><span class="eyebrow">YOUR ACCOUNT</span><h2>${escape(this.username)}</h2><p>Your inventory, props and property belong to this account. Sign in with this username and password on another browser to continue.</p></div><button data-action="account-signout">Sign out</button>`
         : `<div class="section-heading"><span class="eyebrow">SAVE YOUR RESIDENT</span><h2>Make yourself at home.</h2><p>Create an account to keep this guest’s inventory, props and property across browsers.</p></div>${this.accountForm('register', 'menu')}<button class="subtle" data-action="account-signout">Return to sign in</button>`;
-    if (this.menu === 'help') html = guideHtml();
+    if (this.menu === 'help')
+      html = guideHtml() + '<button type="button" class="primary" data-action="field-book">Open resident handbook</button>';
     if (this.menu === 'settings')
       html = `<div class="section-heading"><span class="eyebrow">MAKE IT YOURS</span><h2>Settings.</h2><p>Saved on this browser.</p></div><div class="settings-list"><label>Sound volume<output>${Math.round(this.settings.volume * 100)}%</output><input aria-label="Sound volume" data-setting="volume" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></label><label>Voice volume<output>${Math.round(this.settings.voiceVolume * 100)}%</output><input aria-label="Voice volume" data-setting="voiceVolume" type="range" min="0" max="1" step="0.05" value="${this.settings.voiceVolume}"></label><label>Mouse sensitivity<output>${this.settings.sensitivity}</output><input aria-label="Mouse sensitivity" data-setting="sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="${this.settings.sensitivity}"></label><label>Field of view<output>${this.settings.fov}</output><input aria-label="Field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label><label>Third-person field of view<output>${this.settings.thirdFov}</output><input aria-label="Third-person field of view" data-setting="thirdFov" type="range" min="50" max="105" step="1" value="${this.settings.thirdFov}"></label><label>Graphics quality<select aria-label="Graphics quality" data-setting="quality"><option value="high" ${this.settings.quality === 'high' ? 'selected' : ''}>High · soft shadows</option><option value="low" ${this.settings.quality === 'low' ? 'selected' : ''}>Low · better performance</option></select></label></div><p class="muted">For smoother play on integrated graphics, choose Low. A mouse and keyboard are required.</p>${this.voiceControls()}`;
     const content = this.el('menu-content');
@@ -1047,6 +1049,10 @@ export class UI {
   }
 
   clickAction(action: string, target: string, value?: string): void {
+    if (action === 'field-book') {
+      this.onFieldBook();
+      return;
+    }
     if (action === 'drone-view') {
       this.onDroneView();
       return;
