@@ -1,5 +1,5 @@
 import {
-  STUDIO_COLORS, STUDIO_DECOR, STUDIO_PARTS, STUDIO_SLOTS,
+  STUDIO_DECOR, STUDIO_PARTS, STUDIO_SLOTS,
   STUDIO_ART_SHEET, STUDIO_LAYOUT_LIMIT, STUDIO_PROJECT_URL_LIMIT, studioVolume, validStudioProjectUrl,
   STUDIO_CAR_RECIPE, STUDIO_CRAFT_PARTS, STUDIO_MATERIAL_PRICE, STUDIO_VEHICLE_RECIPES,
   type StudioClientMessage, type StudioDecor, type StudioPart, type StudioRoom, type StudioServerMessage,
@@ -8,6 +8,7 @@ import {
 } from '../shared/vibe-studio.ts';
 import { districtDollars } from './district-insights.ts';
 import { gameUrl } from './game-origin.ts';
+import { roomPalette, refreshFurnitureSlot, selectFurnitureSlot } from './room-palette.ts';
 
 export const roomProfileLink = (house: string) => '/profile.html?room=' + encodeURIComponent(house);
 type Command = Exclude<StudioClientMessage, { action: 'state' }>;
@@ -30,6 +31,8 @@ export class RoomStudio {
   private connectionPanel: ConnectionPanel = 'chat';
   private chatPending?: string;
   private previewHouse?: string;
+  private comparePublished?: { house: string; draft: string };
+  private selectedSlot: StudioSlot = 'front-left';
   private selectedWorkspace?: string;
   private generating?: Generation;
   private status = '';
@@ -42,7 +45,7 @@ export class RoomStudio {
   sessionToken: () => string | undefined = () => undefined;
   drive: (id: string) => void = () => {};
   applyPreview: (draft?: DraftPreview) => void = () => {};
-  enterPreview: (name: string) => void = () => {};
+  enterPreview: (name: string, house: string) => void = () => {};
 
   private get workspace() {
     return this.view?.showcase?.find(({ house }) => house === this.selectedWorkspace)
@@ -59,15 +62,29 @@ export class RoomStudio {
   }
 
   private refreshPreview(): void {
-    if (!this.previewHouse) return;
-    const room = this.roomWorkspace(this.previewHouse);
-    if (room?.draft && room.status !== 'approved') this.applyPreview({ house: room.house, proposal: room.draft });
-    else this.clearPreview();
+    const room = this.workspace;
+    if (!room?.draft || room.status === 'approved' ||
+        (this.comparePublished?.house === room.house && this.comparePublished.draft === JSON.stringify(room.draft))) {
+      if (this.previewHouse) this.clearPreview();
+      return;
+    }
+    this.comparePublished = undefined;
+    this.previewHouse = room.house;
+    this.applyPreview({ house: room.house, proposal: room.draft });
   }
 
   private clearPreview(): void {
     this.previewHouse = undefined;
     this.applyPreview();
+  }
+
+  selectHouse(house: string): void {
+    if (this.generating && this.workspace?.house !== house) return;
+    this.selectedWorkspace = house;
+    this.status = '';
+    this.result = undefined;
+    this.refreshPreview();
+    this.render();
   }
 
   private addChat(house: string, message: ChatMessage): void {
@@ -96,10 +113,12 @@ export class RoomStudio {
           select.value = this.workspace?.house ?? '';
           return;
         }
-        this.selectedWorkspace = select.value;
-        this.status = '';
-        this.result = undefined;
-        this.render();
+        this.selectHouse(select.value);
+        return;
+      }
+      if (select.matches('[data-furniture-select], [data-furniture-finish], [data-furniture-app]') && select.form) {
+        const slot = select.closest<HTMLElement>('[data-studio-slot]')?.dataset.studioSlot as StudioSlot;
+        refreshFurnitureSlot(select.form, slot);
         return;
       }
       if (!select.matches('[data-studio-provider]') || !select.form) return;
@@ -121,12 +140,26 @@ export class RoomStudio {
       link.href = provider.url;
       link.textContent = provider.link;
     });
+    root.addEventListener('invalid', (event) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) || !input.form?.matches('[data-studio-form="draft"]')) return;
+      const slot = input.closest<HTMLElement>('[data-studio-slot]')?.dataset.studioSlot as StudioSlot | undefined;
+      if (slot) { this.selectedSlot = slot; selectFurnitureSlot(input.form, slot); }
+      const details = input.closest('details');
+      if (details) details.open = true;
+    }, true);
   }
 
   receive(message: StudioServerMessage): void {
     if (message.type === 'studio-state') {
       if (JSON.stringify(this.view) === JSON.stringify(message.studio)) return;
+      const previous = this.workspace;
       this.view = message.studio;
+      const current = this.workspace;
+      if (previous?.house === current?.house && previous?.status === 'submitted' && current) {
+        if (current.status === 'approved') this.status = 'Your room is live. Visitors can see the approved design.';
+        if (current.status === 'returned') this.status = 'Your room was returned for changes. Check the review note below.';
+      }
       const validKeys = new Set([this.view.owned, ...(this.view.showcase ?? [])]
         .filter((workspace) => workspace?.hasApiKey).map((workspace) => workspace!.house));
       for (const house of this.keys.keys()) if (!validKeys.has(house)) this.keys.delete(house);
@@ -143,17 +176,23 @@ export class RoomStudio {
     if (house && message.apiKey) this.keys.set(house, message.apiKey);
     if (house && message.ok && message.action === 'revoke-key') this.keys.delete(house);
     if (this.generating === message.action) this.generating = undefined;
+    if (house && message.action === 'save-draft' && message.ok) {
+      this.comparePublished = undefined;
+      this.refreshPreview();
+    }
     if (message.action === 'generate' && this.chatPending && (!house || house === this.chatPending)) {
       const edited = this.roomWorkspace(this.chatPending);
       const description = message.ok ? edited?.draft?.description : undefined;
       this.addChat(this.chatPending, { speaker: 'studio', text: [message.message, description].filter(Boolean).join(' ') });
       if (message.ok && edited?.draft && edited.status !== 'approved') {
-        this.previewHouse = edited.house;
+        this.comparePublished = undefined;
         this.refreshPreview();
       }
       this.chatPending = undefined;
     }
-    this.status = message.message;
+    this.status = message.action === 'save-draft' && message.ok
+      ? 'Saved to your house. You can see the changes now; submit for review to share them with visitors.'
+      : message.message;
     this.result = message.app;
     if (message.apiKey || message.action === 'revoke-key') this.render();
     this.renderFeedback();
@@ -172,6 +211,8 @@ export class RoomStudio {
     this.connectionPanel = 'chat';
     this.conversations.clear();
     this.chatPending = undefined;
+    this.comparePublished = undefined;
+    this.selectedSlot = 'front-left';
     this.clearPreview();
     this.selectedWorkspace = undefined;
     this.generating = undefined;
@@ -213,6 +254,11 @@ export class RoomStudio {
   private async click(button: HTMLButtonElement): Promise<void> {
     const { studioAction, target, value } = button.dataset;
     const house = studioAction === 'craft-part' ? this.view?.owned?.house : this.workspace?.house;
+    if (studioAction === 'choose-slot' && button.form && STUDIO_SLOTS.some((slot) => slot === target)) {
+      this.selectedSlot = target as StudioSlot;
+      selectFurnitureSlot(button.form, this.selectedSlot);
+      return;
+    }
     if (studioAction === 'connection-panel' && (target === 'chat' || target === 'agent')) {
       this.connectionPanel = target;
       this.renderFeedback();
@@ -226,12 +272,13 @@ export class RoomStudio {
       return;
     }
     if (studioAction === 'see-draft' && this.workspace?.draft && this.workspace.status !== 'approved') {
-      this.previewHouse = this.workspace.house;
+      this.comparePublished = undefined;
       this.refreshPreview();
-      this.enterPreview(this.workspace.houseName);
+      this.enterPreview(this.workspace.houseName, this.workspace.house);
       return;
     }
     if (studioAction === 'clear-preview') {
+      if (this.workspace?.draft) this.comparePublished = { house: this.workspace.house, draft: JSON.stringify(this.workspace.draft) };
       this.clearPreview();
       this.renderFeedback();
       return;
@@ -334,7 +381,8 @@ export class RoomStudio {
           if (kind === 'terminal' && app === 'poll') item.app = { kind: app, text, options: [string(slot + '-a'), string(slot + '-b')] };
           decor.push(item);
         }
-        this.post({ type: 'studio', action: 'save-draft', house, proposal: { title: string('title'), description: string('description'), decor, layout, ...(projectUrl && { projectUrl }) } });
+        const title = string('title') || this.workspace!.houseName.slice(0, 48);
+        this.post({ type: 'studio', action: 'save-draft', house, proposal: { title, description: string('description'), decor, layout, ...(projectUrl && { projectUrl }) } });
         break;
       }
       case 'chat': {
@@ -464,6 +512,8 @@ export class RoomStudio {
   }
 
   private renderFeedback(): void {
+    const furnitureForm = this.root.querySelector<HTMLFormElement>('[data-studio-form="draft"]');
+    if (furnitureForm) selectFurnitureSlot(furnitureForm, this.selectedSlot);
     for (const button of this.root.querySelectorAll<HTMLButtonElement>('[data-studio-action="connection-panel"]'))
       button.setAttribute('aria-pressed', String(button.dataset.target === this.connectionPanel));
     for (const panel of this.root.querySelectorAll<HTMLElement>('[data-studio-connection]'))
@@ -501,10 +551,18 @@ export class RoomStudio {
   render(): void {
     const panel = this.root.querySelector<HTMLElement>('[data-studio-page]');
     if (!panel) return;
+    const active = document.activeElement;
+    const focused = panel.dataset.studioPage === 'studio' && active instanceof HTMLElement && panel.contains(active)
+      ? active : undefined;
     if (!this.view) panel.innerHTML = '<p>Loading district records…</p>';
     else if (panel.dataset.studioPage === 'market') panel.innerHTML = this.market(this.view);
     else this.updateStudio(panel, this.studio(this.view));
     this.renderFeedback();
+    if (focused && document.activeElement !== focused && panel.getClientRects().length) {
+      const target = panel.contains(focused) && focused.getClientRects().length
+        ? focused : panel.closest<HTMLElement>('[tabindex]');
+      target?.focus({ preventScroll: true });
+    }
   }
 
   private updateStudio(panel: HTMLElement, html: string): void {
@@ -521,12 +579,36 @@ export class RoomStudio {
       const markup = next.outerHTML;
       if (old?.markup === markup) continue;
       if (old) {
+        const sameRoom = !!next.dataset.room && next.dataset.room === old.element.dataset.room;
+        // A workspace change or a new provider option must not replace the focused selector.
+        const picker = key === 'title' ? '[data-studio-workspace]'
+          : key === 'provider' && sameRoom ? '[data-studio-provider]' : undefined;
+        if (picker) {
+          const current = old.element.querySelector<HTMLSelectElement>(picker);
+          const incoming = next.querySelector<HTMLSelectElement>(picker);
+          const value = key === 'title' ? incoming?.value : current?.value;
+          if (current && incoming && value !== undefined && [...incoming.options].some((option) => option.value === value)) {
+            current.replaceChildren(...incoming.options);
+            current.value = value;
+            this.sections.set(key, { element: old.element, markup });
+            continue;
+          }
+        }
         if (old.element instanceof HTMLDetailsElement && next instanceof HTMLDetailsElement)
           next.open = old.element.open;
         const expanded = new Set([...old.element.querySelectorAll<HTMLDetailsElement>('details[open][data-editor]')]
           .map((detail) => detail.dataset.editor));
         for (const detail of next.querySelectorAll<HTMLDetailsElement>('details[data-editor]'))
           detail.open = expanded.has(detail.dataset.editor);
+        // Keep connection inputs during same-room updates such as fresh artwork.
+        if (key === 'agent' && sameRoom) {
+          for (const selector of ['details[data-editor="saved-key"]',
+            ':scope > .studio-copy:has(> [data-target="MCP server URL"])',
+            ':scope > .studio-copy:has(> [data-target="REST API URL"])']) {
+            const previous = old.element.querySelector(selector);
+            if (previous) next.querySelector(selector)?.replaceWith(previous);
+          }
+        }
         old.element.replaceWith(next);
       } else panel.append(next);
       this.sections.set(key, { element: next, markup });
@@ -613,31 +695,23 @@ export class RoomStudio {
     const previewControls = `<button type="button" data-studio-action="see-draft" hidden>View draft in house</button>
       <button type="button" data-studio-action="clear-preview" hidden>Show published room</button>`;
     const volume = workspace && studioVolume(workspace.house);
-    const options = (values: readonly string[], chosen?: string) => values.map((value) => `<option value="${e(value)}"${value === chosen ? ' selected' : ''}>${e(label(value))}</option>`).join('');
-    const slots = STUDIO_SLOTS.map((slot) => {
-      const item = proposal?.decor.find((item) => item.slot === slot);
-      const app = item?.app;
-      return `<details data-editor="${slot}"><summary>${label(slot)} · ${item ? label(item.kind) : 'Empty'}</summary><div class="studio-form-grid">
-        <label>Object<select name="${slot}"><option value="">Empty</option>${options(STUDIO_DECOR, item?.kind)}</select></label>
-        <label>Color<select name="${slot}-color">${STUDIO_COLORS.map((color) => `<option value="${color}"${item?.color === color ? ' selected' : ''}>${color}</option>`).join('')}</select></label>
-        <label>Display label<input name="${slot}-label" value="${e(item?.label)}" maxlength="48"></label>
-        <label>Terminal app<select name="${slot}-app"><option value="">None</option>${options(['note', 'counter', 'poll'], app?.kind)}</select></label>
-        <label>App text<input name="${slot}-text" value="${e(app?.text)}" maxlength="180"></label>
-        <label>Poll option A<input name="${slot}-a" value="${e(app?.kind === 'poll' ? app.options[0] : '')}" maxlength="40"></label>
-        <label>Poll option B<input name="${slot}-b" value="${e(app?.kind === 'poll' ? app.options[1] : '')}" maxlength="40"></label>
-      </div></details>`;
-    }).join('');
-    const editor = workspace ? `<details data-studio-section="editor" class="studio-box studio-disclosure"><summary>Edit manually</summary>
-      ${volume ? `<p>${volume.width.toFixed(1)} × ${volume.depth.toFixed(1)} m inside, ${(volume.roof.eave + volume.roof.rise - volume.floor).toFixed(1)} m of interior height.</p>` : ''}
-      <form data-studio-form="draft" class="studio-form"><label>Room title<input name="title" required maxlength="48" value="${e(proposal?.title)}"></label>
-      <label>About the room<textarea name="description" required maxlength="240">${e(proposal?.description)}</textarea></label>
-      <label>Project website <input type="url" name="projectUrl" maxlength="${STUDIO_PROJECT_URL_LIMIT}" placeholder="https://your-project.example" value="${e(proposal?.projectUrl)}"></label>${slots}
-      <details data-editor="layout"><summary>Custom 3D layout</summary><div class="studio-form">
-        <p>Place up to ${STUDIO_LAYOUT_LIMIT} solid blocks. Use local metres for the centre (x, y, z) and size (w, h, d). The entrance is on +z.</p>
-        <label>Layout JSON<textarea name="layout" rows="7" spellcheck="false">${e(JSON.stringify(proposal?.layout ?? [], undefined, 2))}</textarea></label>
-        <p>Example <code>{"x":-3,"y":0.58,"z":0,"w":4,"h":1,"d":2,"color":"#735842"}</code></p>
-      </div></details><button class="primary" type="submit">Save private draft</button></form></details>`
-      : '<section data-studio-section="editor" hidden></section>';
+    const editor = workspace ? `<section data-studio-section="editor" data-room="${e(workspace.house)}" class="studio-box studio-furnish"><h3>Decorate your room</h3>
+      <p class="studio-help">Choose a spot on the floor plan, pick furniture and a finish, then save to see it in your house.</p>
+      <form data-studio-form="draft" class="studio-form">
+        ${roomPalette(proposal?.decor ?? [], 'front-left', e)}
+        <button class="primary" type="submit">Save furniture to my house</button>
+        <details data-editor="profile"><summary>Room profile &amp; project</summary><div class="studio-form">
+          <label>Room title<input name="title" maxlength="48" value="${e(proposal?.title ?? workspace.houseName.slice(0, 48))}"></label>
+          <label>About the room<textarea name="description" maxlength="240">${e(proposal?.description)}</textarea></label>
+          <label>Project website<input type="url" name="projectUrl" maxlength="${STUDIO_PROJECT_URL_LIMIT}" placeholder="https://your-project.example" value="${e(proposal?.projectUrl)}"></label>
+        </div></details>
+        <details data-editor="layout"><summary>Advanced: custom 3D layout</summary><div class="studio-form">
+          ${volume ? `<p>${volume.width.toFixed(1)} × ${volume.depth.toFixed(1)} m inside, ${(volume.roof.eave + volume.roof.rise - volume.floor).toFixed(1)} m high.</p>` : ''}
+          <p>For custom architecture, place up to ${STUDIO_LAYOUT_LIMIT} blocks. Use local metres for the centre (x, y, z) and size (w, h, d). The entrance is on +z.</p>
+          <label>Layout JSON<textarea name="layout" rows="6" spellcheck="false">${e(JSON.stringify(proposal?.layout ?? [], undefined, 2))}</textarea></label>
+          <p>Example <code>{"x":-3,"y":0.58,"z":0,"w":4,"h":1,"d":2,"color":"#735842"}</code></p>
+        </div></details>
+      </form></section>` : '<section data-studio-section="editor" hidden></section>';
     const publish = workspace ? `<section data-studio-section="review-status" class="studio-review-status">
       <span>Room status <strong class="studio-pill">${label(workspace.status)}</strong></span>
       ${workspace.note ? `<p>${e(workspace.note)}</p>` : ''}
@@ -675,7 +749,7 @@ export class RoomStudio {
         .map((room) => `<option value="${e(room.house)}"${room.house === workspace?.house ? ' selected' : ''}>${e(room.houseName)}</option>`).join('')}</select></label>`
       : workspace ? `<p>${e(workspace.houseName)}</p>` : '';
     return `<header data-studio-section="title" class="studio-heading"><h2>Room Studio</h2>${workspaces}</header>
-      <p data-studio-section="feedback" data-studio-status role="status"></p>${publish}${connections}${provider}${agent}${editor}${review}
+      <p data-studio-section="feedback" data-studio-status role="status"></p>${publish}${editor}${connections}${provider}${agent}${review}
       <details data-studio-section="published" class="studio-box studio-disclosure"${view.rooms.length ? '' : ' hidden'}><summary>Published rooms</summary>
       ${view.rooms.map((room) => `<a class="studio-link" href="${roomProfileLink(room.house)}" target="_blank" rel="noopener">${e(room.proposal.title)} · ${e(room.houseName)} ↗</a>`).join('')}</details>`;
   }

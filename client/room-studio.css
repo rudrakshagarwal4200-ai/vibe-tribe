@@ -53,6 +53,29 @@
 .studio-review-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
 .studio-review-status p { margin: 0; overflow-wrap: anywhere; }
 [data-studio-page='studio'] > [data-studio-status] { margin: 0; color: #dfccaf; }
+.studio-furnish h3 { margin-bottom: 0; }
+.studio-floor-plan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; position: relative;
+  border: 2px solid #759487; padding: 11px 11px 16px; margin: 4px 0 1px; border-radius: 10px; background: #11201b; }
+.studio-floor-plan > button { min-width: 0; width: 100%; min-height: 52px; display: flex; align-items: center;
+  gap: 8px; padding: 7px 9px; text-align: left; border-radius: 6px; }
+.studio-furniture-icon { display: inline-flex; flex-shrink: 0; color: #b3c8b8; }
+.studio-floor-plan > button[aria-pressed='true'] { border-color: #e8c48b; background: #34463c; box-shadow: inset 0 0 0 1px #e8c48b; }
+.studio-floor-plan small, .studio-floor-plan strong { display: block; line-height: 1.25; }
+.studio-floor-plan small, .studio-entry-mark { color: #bdcfc3; font-size: .74rem; }
+.studio-entry-mark { position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); padding: 0 8px;
+  background: #182825; border-inline: 2px solid #759487; line-height: 14px; }
+.studio-slot-fields { min-width: 0; display: grid; margin: 5px 0 0; padding: 5px 0 0; border: 0; gap: 8px; }
+.studio-slot-fields legend { font-size: .9rem; font-weight: 650; color: #f1cc93; }
+.studio-slot-fields > .studio-form-grid { margin-top: 0; }
+.studio-furnish [hidden] { display: none; }
+.studio-furnish button[type='submit'], .studio-furnish select { min-height: 44px; }
+.studio-furnish details[open] > .studio-form { margin-top: 10px; }
+.studio-furnish :is(button, select, input, textarea):focus-visible { outline: 2px solid #f1c38d; outline-offset: 2px; }
+@media (max-width: 420px) {
+  .studio-floor-plan { padding: 8px 6px 14px; gap: 5px; }
+  .studio-floor-plan > button { padding: 6px; gap: 5px; }
+  .studio-floor-plan > button svg { width: 19px; }
+}
 .district-top-actions { display: flex; align-items: start; justify-content: flex-end; gap: 8px; }
 .district-top-actions > button { pointer-events: auto; min-height: 34px; background: #172b24df; color: #f5deaf; border: 1px solid #e0be7f77; border-radius: 7px; padding: 5px 12px; font-weight: 650; }
 #admin-hud:empty { display: none; }

@@ -8,6 +8,7 @@ const chapters = [
     alt: 'Union District seen from the drone camera, with bridges to the surrounding islands',
     steps: [
       'Walk with <kbd>WASD</kbd>, look with the mouse, and hold <kbd>Shift</kbd> to sprint.',
+      'On a bicycle or in a car, use the arrow keys or <kbd>WASD</kbd>. Press <kbd>Space</kbd> to brake and <kbd>G</kbd> to get off when stopped.',
       'Face a door, resident, or boarding ring and press <kbd>E</kbd> to interact. Press <kbd>Esc</kbd> to free your mouse.',
       'Press <kbd>M</kbd> for the district map or <kbd>K</kbd> for Drone View. Drag the drone view to turn it.',
     ],
@@ -52,7 +53,7 @@ const chapters = [
     alt: 'The Configure room button at an occupied home',
     steps: [
       'Use an open house’s entrance ring to claim it. Open <strong>Configure room</strong> at the entrance or the mainframe inside.',
-      'Under <strong>Edit manually</strong>, add your project website. After approval, visitors can open your shareable room profile and choose <strong>Visit project</strong>.',
+      'In <strong>Decorate your room</strong>, pick a spot, furniture and finish. Add your website under <strong>Room profile &amp; project</strong>, then save. After approval, visitors see your furniture and can choose <strong>Visit project</strong>.',
       'Enter an AI provider key to open the chat. Describe a change, then choose <strong>View draft in house</strong> to see the new decor.',
       'Connect an external agent with a room key. MCP, REST, and transparent PNG uploads save private revisions for <strong>Admin panel → Room reviews</strong>.',
     ],

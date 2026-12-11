@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { RESIDENT_HOMES, fixtureFits, homeSolids } from '../shared/resident-interiors.ts';
 import { canEnterHouse, houseContains, houseFor } from '../shared/map.ts';
 import { BRAND_ROOMS, showcaseRoom } from '../shared/showcase.ts';
 import { SHOWCASE_INTERIORS } from '../shared/showcase-interiors.ts';
@@ -10,7 +11,7 @@ import {
   STUDIO_MATERIAL_PRICE,
   STUDIO_VEHICLE_RECIPES,
   studioPlacement,
-  studioLayoutBoxes,
+  studioProposalColliders,
   studioLayoutFits,
   type StudioClientMessage,
   type StudioCraftPart,
@@ -92,9 +93,11 @@ export class VibeStudio {
 
   private syncLayout(): void {
     if (!this.game.options.vibeTribe) return;
-    this.game.setStudioLayout(this.publishedRooms().flatMap(({ house, proposal }) =>
-      studioLayoutBoxes(house, proposal.layout ?? []),
-    ));
+    const rooms = new Map(this.publishedRooms().map(({ house, proposal }) => [house, studioProposalColliders(house, proposal)]));
+    this.game.setStudioLayout([
+      ...RESIDENT_HOMES.flatMap((plan) => homeSolids(plan, rooms.get(plan.building.id) ?? [])),
+      ...Array.from(rooms.values()).flat(),
+    ]);
   }
 
   export(): StudioSave {
@@ -492,10 +495,16 @@ export class VibeStudio {
       throw new StudioError('Choose a submitted room from the admin review queue.');
     if (room.draft.id !== revision)
       throw new StudioError('The room has a newer draft. Review that revision before deciding.');
-    if (approve && room.draft.proposal.layout?.length) {
-      const boxes = studioLayoutBoxes(room.house, room.draft.proposal.layout);
+    if (approve) {
+      const boxes = studioProposalColliders(room.house, room.draft.proposal);
+      const plan = RESIDENT_HOMES.find((home) => home.building.id === room.house);
+      // Removing a published item can bring a starter fixture back into the room.
+      // Only newly occupied starter volumes need the same player-safety check as custom objects.
+      const previous = room.approved ? studioProposalColliders(room.house, room.approved.proposal) : [];
+      const restored = plan?.fixtures.filter((f) => !fixtureFits(f, previous) && fixtureFits(f, boxes)).flatMap((f) => f.boxes) ?? [];
+      const occupied = [...boxes, ...restored];
       if ([...this.game.players.values()].some((player) =>
-        boxes.some((box) => overlaps(player, box, player.crouch ? 1.15 : PLAYER_HEIGHT)),
+        occupied.some((box) => overlaps(player, box, player.crouch ? 1.15 : PLAYER_HEIGHT)),
       )) throw new StudioError('A resident is standing where this layout places a block.');
     }
     this.transact(() => {

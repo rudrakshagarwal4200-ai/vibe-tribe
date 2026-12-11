@@ -6,7 +6,12 @@ import { roadVehicleKind, type RoadVehicle } from '../shared/road-vehicle.ts';
 import { RoadsideEffects } from './roadside-scene.ts';
 
 const colors = ['#e2a362', '#72c6bd', '#7890bd', '#a97798', '#d5cbb3', '#739a65'];
-type VehicleVisual = ReturnType<ReturnType<typeof createCarFactory>> & { dispose?: () => void; car: string; roadside: RoadsideEffects };
+type VehicleVisual = ReturnType<ReturnType<typeof createCarFactory>> & {
+  dispose?: () => void;
+  roll?: (speed: number, dt: number) => void;
+  car: string;
+  roadside: RoadsideEffects;
+};
 
 export class DistrictVehicles {
   private visuals = new Map<string, VehicleVisual>();
@@ -17,7 +22,7 @@ export class DistrictVehicles {
     private createCar: ReturnType<typeof createCarFactory>,
   ) {
     this.hint.className = 'road-vehicle-hint';
-    this.hint.textContent = 'WASD Drive · Space Brake · L Lights · G Exit';
+    this.hint.textContent = '↑ ↓ Speed · ← → Steer · or WASD · Space Brake · L Lights · G Exit';
     this.hint.hidden = true;
     document.body.append(this.hint);
   }
@@ -26,7 +31,7 @@ export class DistrictVehicles {
     this.hint.hidden = !driving;
   }
 
-  update(id: string, position: Vec3, vehicle: RoadVehicle | null | undefined, dt: number): void {
+  update(id: string, position: Vec3, vehicle: RoadVehicle | null | undefined, dt: number, localHeading?: number): void {
     const known = this.visuals.get(id);
     if (known && known.car !== vehicle?.car) {
       known.exterior.removeFromParent();
@@ -52,7 +57,8 @@ export class DistrictVehicles {
       this.visuals.set(id, visual);
       this.scene.add(visual.exterior);
     }
-    const ease = 1 - Math.exp(-23 * dt);
+    // Local presentation already interpolates fixed simulation steps and corrects snapshots.
+    const ease = localHeading !== undefined ? 1 : 1 - Math.exp(-23 * dt);
     const current = visual.exterior.position;
     if (current.distanceToSquared(position) > 36) current.copy(position);
     current.set(
@@ -60,10 +66,11 @@ export class DistrictVehicles {
       THREE.MathUtils.lerp(current.y, position.y, ease),
       THREE.MathUtils.lerp(current.z, position.z, ease),
     );
-    const delta = vehicle.heading - visual.exterior.rotation.y;
+    const delta = (localHeading ?? vehicle.heading) - visual.exterior.rotation.y;
     visual.exterior.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * ease;
     visual.lights(vehicle.lights);
-    visual.roadside.update(position, vehicle, dt);
+    visual.roll?.(vehicle.speed, dt);
+    visual.roadside.update(current, vehicle, dt);
   }
 
   prune(ids: ReadonlySet<string>): void {

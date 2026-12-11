@@ -1,4 +1,6 @@
 import { accountSession, browserStorage } from './storage.ts';
+import { isRoadArrow, movementAxes } from './movement-keys.ts';
+import { RoomTour } from './room-tour.ts';
 import { FieldBook } from './field-book.ts';
 import { gameUrl, gameSocket } from './game-origin.ts';
 import { districtPhase } from '../shared/district-clock.ts';
@@ -23,6 +25,7 @@ import { AirTravel } from './air-travel.ts';
 import { Shuttle } from './shuttle.ts';
 import { createCarFactory } from './car-model.ts';
 import { DistrictVehicles } from './road-vehicle.ts';
+import { LocalVehiclePose } from './vehicle-pose.ts';
 import * as THREE from 'three';
 import '@fontsource-variable/space-grotesk/wght.css';
 import '@fontsource/barlow/400.css';
@@ -142,6 +145,8 @@ ui.el('viewport').append(renderer.domElement);
 const city = new City(scene, renderer);
 const townLife = new TownLife(scene);
 const studioDecor = new StudioDecorScene(scene);
+const roomTour = new RoomTour(() => ui.open('studio'));
+let draftInView: Parameters<typeof ui.studio.applyPreview>[0];
 addTownDevices(scene);
 const theater = new Theater({
   send,
@@ -206,6 +211,7 @@ const mission = new MissionControl(send, (running) => {
 });
 const carModel = createCarFactory();
 const districtVehicles = new DistrictVehicles(scene, carModel);
+const vehiclePose = new LocalVehiclePose();
 const airTravel = new AirTravel(
   scene,
   (blocked) => {
@@ -308,7 +314,7 @@ beam.visible = false;
 scene.add(beam);
 const shotLines: { object: THREE.Line; until: number }[] = [];
 const locked = () => document.pointerLockElement === renderer.domElement;
-const cameraInputBlocked = () => Boolean(fieldBook.isOpen || ui.menu || ui.chatOpen || phone.isOpen || theater.isOpen ||
+const cameraInputBlocked = () => Boolean(roomTour.active || fieldBook.isOpen || ui.menu || ui.chatOpen || phone.isOpen || theater.isOpen ||
   mission.overridesMovement || airTravel.blocksControls || shuttle.selectorOpen || tournament.playing);
 const controlsActive = () => arrived && !recovering && !cameraInputBlocked() && (locked() || fallbackActive);
 const serverNow = () => Date.now() + clockOffset;
@@ -327,7 +333,7 @@ function action(name: string, target?: string, value?: string | number | boolean
   send({ type: 'action', action: name, target, value });
 }
 function canUseDroneView(): boolean {
-  return Boolean(ui.playing && me && airTravel.available && !ui.chatOpen && !phone.isOpen &&
+  return Boolean(ui.playing && me && airTravel.available && !roomTour.active && !ui.chatOpen && !phone.isOpen &&
     !theater.isOpen && !shuttle.riding && !shuttle.selectorOpen && !mission.overridesMovement &&
     !tournament.playing);
 }
@@ -389,10 +395,18 @@ ui.onMenu = () => {
 };
 ui.studio.send = send;
 ui.studio.sessionToken = () => accountToken ?? browserStorage.get('token') ?? undefined;
-ui.studio.applyPreview = (draft) => studioDecor.setPreview(draft);
-ui.studio.enterPreview = (name) => {
-  ui.close();
-  ui.notice('Private draft preview for ' + name + ' is on. Return to Room Studio to show the published room.');
+ui.studio.applyPreview = (draft) => {
+  draftInView = draft;
+  studioDecor.setPreview(draft);
+  city.homes.setPreview(draft);
+  if (!draft && roomTour.active) { roomTour.reset(); ui.open('studio'); }
+};
+ui.studio.enterPreview = (name, house) => {
+  if (draftInView?.house !== house || !roomTour.open(name, house, draftInView.proposal)) {
+    ui.notice('The room preview is not available. Reopen Room Studio to load the latest design.');
+    return;
+  }
+  ui.close(false);
 };
 ui.studio.drive = (id) => {
   action('vehicle-summon', id);
@@ -596,6 +610,7 @@ function connect(name: string, password: string, account: boolean, retry: boolea
       if (msg.type === 'studio-state') {
         ui.setStudioView(msg.studio);
         studioDecor.setRooms(msg.studio.rooms);
+        city.homes.setPublished(msg.studio.rooms);
       }
     } else if (msg.type === 'theater-state' || msg.type === 'theater-peer' || msg.type === 'theater-signal') theater.receive(msg);
     else if (msg.type === 'economy-state' || msg.type === 'economy-result') {
@@ -681,6 +696,7 @@ function connect(name: string, password: string, account: boolean, retry: boolea
       accountSession.set();
     }
     tournament.receive({ type: 'tournament-state', phase: 'idle' });
+    roomTour.reset();
     fieldBook.reset();
     ui.venues.reset();
     ui.meetupGroup = null;
@@ -726,6 +742,15 @@ function heartbeat(): void {
   if (myId) send({ type: 'ping', time: Date.now(), background: document.hidden });
 }
 window.setInterval(heartbeat, 5000);
+// A slow WebGL frame must not let the server's 500 ms vehicle input timeout cut the throttle.
+// Normal frames already send at 30 Hz. This only refreshes the *current* controls during a stall.
+window.setInterval(() => {
+  const now = performance.now();
+  if (!driven || !me || !ui.playing || recovering || document.hidden || mission.overridesMovement || tournament.playing ||
+      socket?.readyState !== WebSocket.OPEN || now - lastInputTime < 150) return;
+  send({ type: 'input', input: makeInput() });
+  lastInputTime = now;
+}, 120);
 function entityBox(e: Entity): Box {
   const [w, h, d] = entitySize(e.kind),
     m = new THREE.Matrix4().makeRotationFromQuaternion(
@@ -743,6 +768,7 @@ function entityBox(e: Entity): Box {
 function colliders(): Box[] {
   return [
     ...VIBE_BLOCKS,
+    ...city.homes.colliders,
     ...studioDecor.colliders,
     ...(state?.doors.filter((d) => !d.open).map(doorBox) ?? []),
     ...(me && state ? houseEntryBarriers(me, predicted, state.doors) : []),
@@ -770,6 +796,7 @@ function receiveState(snapshot: Snapshot): void {
   voice.updateWorld(p, snapshot.players);
   clockOffset = snapshot.time - Date.now() + ping / 2;
   pending = pending.filter((i) => i.seq > p.seq);
+  const previousPrediction = predicted, previousVehicle = driven;
   predicted = { x: p.x, y: p.y, z: p.z, vy: p.vy, vx: p.vx, vz: p.vz, grounded: p.grounded };
   driven = p.vehicle ? { ...p.vehicle } : undefined;
   districtVehicles.prune(new Set(snapshot.players.map((player) => player.id)));
@@ -778,6 +805,7 @@ function receiveState(snapshot: Snapshot): void {
     const boxes = colliders();
     for (const input of pending) predictMovement(input, boxes);
   }
+  vehiclePose.reconcile(previousPrediction, previousVehicle, predicted, driven);
   if (
     first ||
     (!shuttle.riding && !wasRiding &&
@@ -832,8 +860,7 @@ function makeInput(): Input {
   const active = controlsActive() && !ui.menu && !ui.chatOpen && !shuttle.riding && me && !me.deadUntil;
   return {
     seq: ++seq,
-    forward: active ? (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) : 0,
-    right: active ? (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) : 0,
+    ...(active ? movementAxes(keys, Boolean(driven)) : { forward: 0, right: 0 }),
     yaw,
     pitch,
     jump: !!active && keys.has('Space'),
@@ -863,7 +890,7 @@ function aim(): AimTarget | undefined {
     target: AimTarget | undefined;
   const npc = townLife.target({ ...predicted, crouch: me.crouch }, dir, serverNow(), colliders());
   if (npc) return { kind: 'npc', id: npc.id, title: npc.name, detail: npc.role, hint: 'E  Talk' };
-  for (const b of [...VIBE_BLOCKS, ...studioDecor.colliders]) {
+  for (const b of [...VIBE_BLOCKS, ...city.homes.colliders, ...studioDecor.colliders]) {
     const t = rayBox(origin, dir, b, nearest);
     if (t !== null) nearest = t;
   }
@@ -964,7 +991,7 @@ function aim(): AimTarget | undefined {
   return target;
 }
 document.addEventListener('keydown', (event) => {
-  if (fieldBook.isOpen) return;
+  if (fieldBook.isOpen || roomTour.active) return;
   if (event.defaultPrevented || event.isComposing) return;
   if (tournament.playing) {
     tournament.key(event, true);
@@ -1002,6 +1029,14 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) return;
+  if (isRoadArrow(event.code)) {
+    if (driven && controlsActive() && !(event.target as HTMLElement).isContentEditable
+        && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      keys.add(event.code);
+    }
+    return;
+  }
   if (event.repeat) {
     // A held move key can outlive opening a menu, losing focus, or the arrival flight.
     if (controlsActive() && !ui.menu && !ui.chatOpen && movementKeys.has(event.code)) {
@@ -1264,14 +1299,22 @@ function updateThirdCamera(boxes: Box[]): void {
   camera.lookAt(viewFocus);
 }
 
-function updateDrivingCamera(boxes: Box[], heading: number): void {
+function updateDrivingCamera(boxes: Box[], heading: number, bicycle: boolean): void {
   viewDirection.set(Math.sin(heading), 0, Math.cos(heading));
-  viewFocus.copy(cameraPos).addScaledVector(viewDirection, 5.4);
-  viewBoom.copy(viewDirection).multiplyScalar(-5.2);
-  viewBoom.y = 1.1;
+  viewFocus.copy(cameraPos).addScaledVector(viewDirection, bicycle ? 1.9 : 5.4);
+  viewBoom.copy(viewDirection).multiplyScalar(bicycle ? -3.25 : -5.2);
+  if (bicycle) {
+    viewFocus.y -= 0.28;
+    viewBoom.x -= Math.cos(heading) * 1.32;
+    viewBoom.z += Math.sin(heading) * 1.32;
+  }
+  viewBoom.y = bicycle ? 0.8 : 1.1;
   let distance = viewBoom.length();
   viewBoom.normalize();
   for (const box of boxes) {
+    // Only nearby boxes can shorten a chase camera this close to its target.
+    if (Math.abs(box.x - cameraPos.x) > box.w / 2 + distance ||
+        Math.abs(box.z - cameraPos.z) > box.d / 2 + distance) continue;
     const hit = rayBox(cameraPos, viewBoom, box, distance);
     if (hit !== null) distance = Math.min(distance, Math.max(0.14, hit - 0.2));
   }
@@ -1324,6 +1367,7 @@ function frame(now: number): void {
       const input = makeInput();
       send({ type: 'input', input });
       lastInputTime = now;
+      if (driven) vehiclePose.beforeStep(predicted, driven);
       if (!me.deadUntil && !me.arrestedUntil && !shuttle.riding) predictMovement(input, boxes);
       pending.push(input);
       if (pending.length > 90) pending.shift();
@@ -1348,15 +1392,16 @@ function frame(now: number): void {
       predicted.grounded &&
       (keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD'));
     const bob = moving ? Math.sin((stepTimer / stride) * Math.PI * 2) * 0.016 : 0;
-    const targetCamera = new THREE.Vector3(
-      predicted.x,
-      predicted.y + (me.crouch ? 1.02 : EYE_HEIGHT) + bob,
-      predicted.z,
-    );
-    cameraPos.lerp(targetCamera, 1 - Math.exp(-25 * dt));
+    const ridePose = driven ? vehiclePose.at(predicted, driven, accumulator * TICK_RATE, dt) : undefined;
+    const bicycle = !!driven && roadVehicleKind(driven.car, driven.kind) === 'bike';
+    if (ridePose) cameraPos.set(ridePose.x, ridePose.y + (bicycle ? 1.13 : EYE_HEIGHT), ridePose.z);
+    else {
+      const targetCamera = new THREE.Vector3(predicted.x, predicted.y + (me.crouch ? 1.02 : EYE_HEIGHT) + bob, predicted.z);
+      cameraPos.lerp(targetCamera, 1 - Math.exp(-25 * dt));
+    }
     playerRotation.setFromEuler(playerEuler.set(pitch, yaw, 0, 'YXZ'));
     if (arrived) {
-      if (driven) updateDrivingCamera(boxes, driven.heading);
+      if (ridePose) updateDrivingCamera(boxes, ridePose.heading, bicycle);
       else if (thirdPerson) updateThirdCamera(boxes);
       else {
         camera.position.copy(cameraPos);
@@ -1381,11 +1426,16 @@ function frame(now: number): void {
     for (const other of state.players) {
       const a = avatars.get(other.id);
       const self = other.id === myId;
-      districtVehicles.update(other.id, self ? predicted : other, self ? driven : other.vehicle, dt);
-      if (a) {
+      districtVehicles.update(other.id, self ? ridePose ?? predicted : other, self ? driven : other.vehicle, dt,
+        self ? ridePose?.heading : undefined);
+      if (a && other.vehicle) {
+        a.root.visible = false;
+        a.root.position.set(other.x, other.y, other.z);
+        a.last.copy(a.root.position);
+      } else if (a) {
+        a.root.visible = true;
         updateAvatar(a, other, dt, cameraPos, serverNow(), colliders);
         applyEmote(a, other);
-        if (other.vehicle) a.root.visible = false;
       }
     }
     if ((thirdPerson || tournament.playing) && arrived && !me.deadUntil && !driven) {
@@ -1416,7 +1466,7 @@ function frame(now: number): void {
       ui.target(aim());
       const house = HOUSES.find((candidate) => onHouseRing(predicted, candidate));
       if (!house) houseOnEntry = undefined;
-      else if (arrived && !driven && !shuttle.riding && !phone.isOpen && !airTravel.blocksControls && !ui.menu && !ui.chatOpen && houseOnEntry !== house.id) {
+      else if (arrived && !driven && !roomTour.active && !shuttle.riding && !phone.isOpen && !airTravel.blocksControls && !ui.menu && !ui.chatOpen && houseOnEntry !== house.id) {
         houseOnEntry = house.id;
         ui.showHouse(house.id);
       }
@@ -1453,7 +1503,7 @@ function frame(now: number): void {
   const airCamera = airTravel.update(worldNow);
   const missionFrame = expedition.update(expeditionView, me?.id, worldNow, camera);
   document.body.classList.toggle('expedition-in-progress', Boolean(missionFrame));
-  const view = missionFrame?.camera ?? airCamera ?? (tournament.playing ? arenaCamera : camera);
+  const view = missionFrame?.camera ?? airCamera ?? roomTour.view(camera.aspect) ?? (tournament.playing ? arenaCamera : camera);
   const renderWorld = missionFrame?.scene ?? scene;
   document.body.classList.toggle('air-world-camera', !!airCamera);
   townLife.update(serverNow(), view.position);

@@ -88,7 +88,7 @@ export function studioTemplate(house?: string) {
       volume: house ? studioVolume(house) : undefined,
       maximumBlocks: STUDIO_LAYOUT_LIMIT,
       coordinates: 'Local metres. The centre of the building is x=0,z=0. The entrance is at positive z. x,y,z mark the centre of a solid block. w,h,d are its dimensions. Use up to two decimal places.',
-      design: 'Arrange coloured blocks inside the shell to create walls, platforms, stairs, furniture or tall features. Keep the entrance clearance empty and stay under the ceiling. Use 6-digit hex colours.',
+      design: 'Use the detailed furniture models in decor for seating, beds, dining, desks, plants and lamps. Use layout blocks only for custom architecture or features without a model. Keep the entrance clearance empty and stay under the ceiling. Use 6-digit hex colours.',
       example: { x: -3, y: 0.58, z: 0, w: 4, h: 1, d: 2, color: '#735842' },
     },
     limits: { title: 48, description: 240, propLabel: 36, appText: 180, option: 30 },
@@ -100,8 +100,10 @@ export function studioTemplate(house?: string) {
     example: {
       title: 'Workshop',
       description: 'Meet our makers.',
-      layout: [{ x: -3, y: 0.58, z: 0, w: 4, h: 1, d: 2, color: '#735842' }],
+      layout: [],
       decor: [
+        { slot: 'left-wall', kind: 'desk', color: STUDIO_COLORS[1], label: '' },
+        { slot: 'right-wall', kind: 'armchair', color: STUDIO_COLORS[3], label: '' },
         {
           slot: STUDIO_SLOTS[0],
           kind: 'terminal',
@@ -112,7 +114,7 @@ export function studioTemplate(house?: string) {
       ],
     },
     instruction:
-      'Return title, description, decor and layout as one JSON object. Design the interior in layout using the actual shell dimensions. Use decor for optional preset props or terminal apps. Use a slot once. Use plain text.',
+      'Return title, description, decor and layout as one JSON object. Each residence already has a furnished interior. Choose modeled objects from kinds for the requested changes; put each in a distinct decor slot. A sofa has cushions, a dining-table includes chairs, a bed includes bedding, and a desk includes a chair and monitor. Use layout only for requested custom geometry. Use plain text.',
   };
 }
 

@@ -82,6 +82,24 @@ function setup() {
   return { game, resident, admin, customer, house, door, send, events, now: () => time };
 }
 
+test('catalog furniture saved privately and via an external agent is visible to visitors only after admin approval', () => {
+  const { game, resident, customer, admin, house, send } = setup();
+  const proposal: StudioProposal = {
+    title: 'Furnished home', description: '', layout: [],
+    decor: [{ slot: 'front-left', kind: 'sofa', color: '#72c6bd', label: '' }],
+  };
+  assert.equal(send(resident.id, { action: 'save-draft', house, proposal })?.ok, true);
+  assert.deepEqual(game.studio.view(resident.id).owned?.draft?.decor, proposal.decor);
+  assert.equal(game.studio.view(customer.id).rooms.some((room) => room.house === house), false);
+  proposal.decor.push({ slot: 'right-wall', kind: 'bed', color: '#a97798', label: '' });
+  game.studio.saveDraft(resident.id, house, proposal, { forReview: true });
+  assert.deepEqual(game.studio.view(resident.id).owned?.draft?.decor, proposal.decor);
+  assert.equal(game.studio.view(customer.id).rooms.some((room) => room.house === house), false);
+  const review = game.studio.view(admin.id).review[0];
+  assert.equal(send(admin.id, { action: 'review', house, revision: review.revision, approve: true })?.ok, true);
+  assert.deepEqual(game.studio.view(customer.id).rooms.find((room) => room.house === house)?.proposal.decor, proposal.decor);
+});
+
 test('studio enforces ownership and keeps the approved revision public through later review', () => {
   const { game, resident, customer, admin, house, send, events } = setup();
   const draft = { action: 'save-draft', house, proposal: studioFixture };

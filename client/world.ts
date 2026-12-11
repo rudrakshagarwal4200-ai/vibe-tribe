@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { PatrolDrones, addParkedCar, addTownWasteBin } from './district-props.ts';
 import { addHouseExterior, addHouseMaterials, grassTexture } from './exteriors.ts';
 import { HouseBeacons } from './house-beacons.ts';
+import { ResidentHomeScene } from './resident-interiors.ts';
+import { RESIDENT_HOMES } from '../shared/resident-interiors.ts';
 import { addPublicInterior, addPublicSpaces } from './public-spaces.ts';
 import { addSkyDistrict, DECK_SEGMENTS, turfTile } from './sky-district.ts';
 import { addIslandVenues } from './island-venues.ts';
@@ -391,6 +393,7 @@ function barkTexture(): THREE.CanvasTexture {
   return texture;
 }
 export class City {
+  readonly homes: ResidentHomeScene;
   scene: THREE.Scene;
   materials = new Map<string, THREE.MeshStandardMaterial>();
   batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -415,6 +418,7 @@ export class City {
   private interiorLights: THREE.SpotLight[] = [];
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     this.scene = scene;
+    this.homes = new ResidentHomeScene(scene);
     const environment = new RoomEnvironment();
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(environment, 0.03).texture;
@@ -766,6 +770,9 @@ export class City {
       addHouseExterior(this, b, HOUSES.indexOf(house) + 1, house.name, floorHeight);
       const p = toWorld(b, 0, 2.51, b.d / 2 + 0.39);
       this.lampPositions.push(new THREE.Vector3(p.x, p.y, p.z));
+      const room = RESIDENT_HOMES.find(({ building }) => building.id === b.id)!;
+      const dining = toWorld(b, room.lounge, 2.28, room.back + 3.61);
+      this.lampPositions.push(new THREE.Vector3(dining.x, dining.y, dining.z));
       return;
     } else {
       this.landmarkExterior(b, floorHeight, local, signage);
@@ -1698,6 +1705,7 @@ export class City {
     this.material('street-lantern').emissiveIntensity = 0.14 + 1.80 * this.lampStrength;
   }
   update(time: number, dt: number, focus: Vec3): void {
+    this.homes.update(focus);
     this.skyDome.position.set(focus.x, focus.y, focus.z);
     this.beacons.animate(time);
     this.drones.update(time);

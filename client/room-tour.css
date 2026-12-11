@@ -1,0 +1,24 @@
+dialog.room-tour {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; background: transparent; color: #f3f0df;
+  touch-action: none; cursor: grab;
+}
+.room-tour::backdrop { background: transparent; }
+.room-tour:active { cursor: grabbing; }
+.room-tour-bar {
+  position: absolute; inset: auto auto max(16px, env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 24px); box-sizing: border-box;
+  border: 1px solid #61736e; border-radius: 12px; background: #202725f5;
+  padding: 10px 12px; display: flex; align-items: center; gap: 12px; cursor: default;
+}
+.room-tour-info { display: grid; min-width: 0; gap: 2px; line-height: 1.2; overflow-wrap: anywhere; }
+.room-tour-info span, .room-tour-bar small { color: #c4d3c8; font-size: 0.82rem; }
+.room-tour-bar button { min-height: 40px; white-space: nowrap; }
+.room-tour-bar button[hidden] { display: none; }
+.room-tour-open #hud, .room-tour-open .hud-feed, .room-tour-open #crosshair, .room-tour-open #target,
+.room-tour-open .road-vehicle-hint, .room-tour-open .roadside-hud { visibility: hidden; }
+@media (max-width: 720px) { .room-tour-bar small { display: none; } }
+@media (max-width: 510px) {
+  .room-tour-bar { flex-wrap: wrap; justify-content: center; gap: 6px 10px; }
+  .room-tour-info { flex: 1 0 100%; text-align: center; }
+}

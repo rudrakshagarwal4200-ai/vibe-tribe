@@ -2,7 +2,7 @@
 
 A multiplayer floating district with homes, island venues, and AI-assisted room design. Explore the bridges, meet other residents, and build a space of your own in Room Studio.
 
-[Play Vibe Tribe](https://vibe-tribe-hackathon.apps.breezedeploy.dev/) · [Hackathon walkthrough](docs/JUDGING.md)
+[Run the game](#run-locally) · [Hackathon walkthrough](docs/JUDGING.md)
 
 ![Vibe Tribe's multiplayer district](public/social-card.png)
 
@@ -17,9 +17,13 @@ npm run dev
 
 Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in or enter as a guest. Use **M** for the district map, **P** for the phone, **F2** for field of view, and **E** to use nearby places.
 
+The twelve resident houses come furnished. Walk in to see a kitchen, dining area, living room, bedroom and workspace. Press **E** at a bicycle stand to borrow a bike. Cars and bicycles use **arrow keys** or **WASD**; **Space** brakes and **G** dismounts once stopped.
+
+![The furnished living room, kitchen and bedroom, and a resident riding a bicycle](docs/media/homes-and-riding.jpg)
+
 ## Room Studio
 
-Occupy a house, then open **Room Studio**. Add a project website under **Edit manually** so visitors can discover your work from its approved public room profile. Connect **OpenAI**, **Gemini**, or a district-configured **MCP server** to open a design chat. Describe changes, then choose **View draft in house** to walk through your private preview.
+Occupy a house, then open **Configure room** at its entrance or mainframe. Under **Decorate your room**, choose a spot, select furniture and a finish, then **Save furniture to my house**. Your saved draft appears in your house immediately. Use **Room profile & project** to attach a website. You can also connect **OpenAI**, **Gemini**, or a district-configured **MCP server** to design in chat. Use **View draft in house** to inspect the result.
 
 To connect an external agent or upload artwork, open **API & MCP**. Create a room key, copy the MCP or REST API address, and enter the key as a Bearer token. A district admin approves new public versions.
 

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BoxGeometry, Color, Group, InstancedMesh, Scene } from 'three';
+import { Box3, BoxGeometry, Color, Group, InstancedMesh, Mesh, Scene } from 'three';
 import { StudioDecorScene } from '../client/studio-decor.ts';
 import { generateStudioProposal } from '../server/studio-integrations.ts';
 import { HOUSES } from '../shared/map.ts';
 import type { StudioProposal } from '../shared/vibe-studio.ts';
+import { STUDIO_SLOTS, studioProposalColliders, studioPlacement } from '../shared/vibe-studio.ts';
+import { studioTemplate } from '../server/studio-integrations.ts';
 
 const house = HOUSES[0].id;
 const published: StudioProposal = {
@@ -56,4 +58,33 @@ test('a private AI draft replaces the visible room and keeps public collision ge
   assert.deepEqual(renderer.colliders, collisionBefore);
   renderer.setPreview();
   assert.equal(color(), '52674f');
+});
+
+test('each catalog furnishing is a detailed, colored single mesh in the same slot for owners and visitors', () => {
+  const scene = new Scene(), renderer = new StudioDecorScene(scene);
+  for (const [index, kind] of (['sofa', 'armchair', 'bed', 'dining-table', 'desk'] as const).entries()) {
+    const slot = STUDIO_SLOTS[index % STUDIO_SLOTS.length];
+    const proposal: StudioProposal = { title: 'Lived in', description: '', layout: [],
+      decor: [{ kind, slot, color: '#72c6bd', label: '' }] };
+    assert.ok(studioTemplate(house).kinds.includes(kind));
+    renderer.setRooms([]);
+    renderer.setPreview({ house, proposal });
+    const model = scene.getObjectByName('studio-furniture:' + kind);
+    assert.ok(model instanceof Mesh);
+    assert.equal(model.parent!.children.length, 1);
+    assert.ok(model.geometry.getAttribute('position').count > 500);
+    assert.ok(model.geometry.getAttribute('color').count === model.geometry.getAttribute('position').count);
+    scene.updateMatrixWorld(true);
+    const bounds = new Box3().setFromObject(model), placement = studioPlacement(house, slot)!;
+    assert.ok(Math.abs(bounds.min.y - placement.y) < .025 && bounds.max.y > placement.y + .7, kind + ' should stand on the room floor');
+    assert.equal(renderer.colliders.length, 0, 'private furniture cannot change the public walkable world');
+    renderer.setPreview();
+    assert.equal(scene.getObjectByName(model.name), undefined);
+    renderer.setRooms([{ house, houseName: 'Home', ownerName: 'Resident', revision: 'approved', proposal }]);
+    scene.updateMatrixWorld(true);
+    const visible = scene.getObjectByName(model.name);
+    assert.ok(visible instanceof Mesh && new Box3().setFromObject(visible).equals(bounds));
+    assert.deepEqual(renderer.colliders, studioProposalColliders(house, proposal));
+    assert.equal(renderer.colliders.length, 1);
+  }
 });

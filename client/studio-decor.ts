@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { studioLayoutBoxes, studioPlacement, type StudioRoom, type StudioDecor } from '../shared/vibe-studio.ts';
+import { studioLayoutBoxes, studioPlacement, studioProposalColliders, type StudioRoom, type StudioDecor } from '../shared/vibe-studio.ts';
 import type { Block } from '../shared/types.ts';
+import { studioFurniture } from './studio-furniture.ts';
 
 type SceneRoom = Pick<StudioRoom, 'house' | 'proposal'>;
 
@@ -19,7 +20,7 @@ export class StudioDecorScene {
 
   setRooms(rooms: readonly StudioRoom[]): void {
     this.published = rooms;
-    this.colliders = rooms.flatMap(({ house, proposal }) => studioLayoutBoxes(house, proposal.layout ?? []));
+    this.colliders = rooms.flatMap(({ house, proposal }) => studioProposalColliders(house, proposal));
     this.renderRooms();
   }
 
@@ -96,6 +97,11 @@ export class StudioDecorScene {
 
   private make(item: StudioDecor): THREE.Group {
     const root = new THREE.Group();
+    root.name = 'room-decor:' + item.slot;
+    if (item.kind === 'sofa' || item.kind === 'armchair' || item.kind === 'bed' || item.kind === 'dining-table' || item.kind === 'desk') {
+      root.add(studioFurniture(item.kind, item.color));
+      return root;
+    }
     const color = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.69 });
     const dark = new THREE.MeshStandardMaterial({ color: '#263530', roughness: 0.85 });
     const brass = new THREE.MeshStandardMaterial({ color: '#d4ac6d', roughness: 0.57, metalness: 0.12 });

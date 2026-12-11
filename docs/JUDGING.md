@@ -1,6 +1,6 @@
 # Vibe Tribe hackathon walkthrough
 
-Open the hosted game in Chrome to explore the district and try Room Studio. [Play Vibe Tribe](https://vibe-tribe-hackathon.apps.breezedeploy.dev/)
+Start the [current build locally](../README.md#run-locally), then open its address in Chrome to explore the district and try Room Studio.
 
 Choose **Guest** to look around or **Create account** to keep your resident and possessions when you sign in again. Click the resident handbook that appears when you join. Its seven pages teach the controls, quests, money, islands, Room Studio, and the space and sea expeditions.
 
@@ -21,8 +21,8 @@ Sign in with the reviewer account supplied privately. Please use this to get adm
 ## Room Studio
 
 1. Claim a house and open **Configure room** at the entrance ring or the mainframe. Admins can also select a project house under **Room workspace** in Room Studio.
-2. Under **AI chat**, enter an OpenAI or Gemini API key and select **Open AI chat**. Describe a room, then ask for a change to the saved design. To inspect the result, select **View draft in house** and walk into the room. The preview is private. Visitors and collisions use the approved design.
-3. Add a full HTTPS address under **Edit manually → Project website** to attach a project. Save the draft and select **Submit for review**. The link appears as **Visit project** on the public room profile after approval.
+2. Under **AI chat**, enter an OpenAI or Gemini API key and select **Open AI chat**. Describe a room, then ask for a change to the saved design. To inspect the result, select **View draft in house**. Drag to look around, use **Next view** to inspect each piece, and choose **Back to Room Studio** to edit again. The preview is private. Visitors and collisions use the approved design.
+3. Under **Decorate your room**, choose a floor-plan position and a piece of furniture. Add a full HTTPS address under **Room profile & project → Project website** to attach a project. Select **Save furniture to my house**, then **Submit for review**. The furniture and **Visit project** link become public after approval.
 4. In **API & MCP**, select **Create room key** and copy the key and the address you need. For MCP, choose Streamable HTTP and use the key as the Bearer token. Call `room_template`, `save_room_draft`, and `get_room_draft`. The same key works with the REST API and unlocks **PDF art brief and PNG upload**. Revoke the room key when finished.
 5. Open **Admin panel → Room reviews** as the reviewer. Approve the submitted revision and open the public room profile to check the approved design and project link. AI chat, MCP, REST and artwork saves go directly into this queue.
 

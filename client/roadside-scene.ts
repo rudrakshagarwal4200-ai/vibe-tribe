@@ -23,14 +23,15 @@ export function addRoadsideScenery(city: City): void {
     city.box(nozzleX - side * 0.44, 1.15, z, 0.06, 0.34, 0.48, '#242f32');
     city.box(nozzleX - side * 0.48, 1.17, z, 0.023, 0.14, 0.36, 'street-lantern');
   }
+  const parked = ['#549f8d', '#bd714c'].map((color) => makeSmallRoadVehicle(false, color, false).exterior);
   for (const { x, z } of BICYCLE_STANDS) {
     city.box(x, 0.025, z, 4.8, 0.035, 3.8, 'pavement');
     for (const side of [-1, 1]) {
       city.box(x + side * 1.9, 0.44, z + 0.45, 0.10, 0.88, 0.10, 'metal');
-      const bike = makeSmallRoadVehicle(false, side > 0 ? '#bd714c' : '#549f8d', false);
-      bike.exterior.position.set(x + side * 1.65, 0.03, z + 0.24);
-      bike.exterior.rotation.y = Math.PI / 2;
-      city.scene.add(bike.exterior);
+      const bike = parked[side > 0 ? 1 : 0].clone();
+      bike.position.set(x + side * 1.65, 0.03, z + 0.24);
+      bike.rotation.y = Math.PI / 2;
+      city.scene.add(bike);
     }
     city.box(x, 0.82, z + 0.45, 3.9, 0.11, 0.10, 'metal');
     city.box(x, 1.22, z + 1.34, 0.08, 2.43, 0.08, 'metal');

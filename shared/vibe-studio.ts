@@ -6,7 +6,7 @@ export { STUDIO_PROJECT_URL_LIMIT, validStudioProjectUrl } from './studio-projec
 
 export const STUDIO_SLOTS = ['front-left', 'front-right', 'left-wall', 'right-wall'] as const;
 export const STUDIO_LAYOUT_LIMIT = 32;
-export const STUDIO_DECOR = ['plant', 'lamp', 'shelf', 'sign', 'terminal'] as const;
+export const STUDIO_DECOR = ['sofa', 'armchair', 'bed', 'dining-table', 'desk', 'plant', 'lamp', 'shelf', 'sign', 'terminal'] as const;
 export const STUDIO_COLORS = ['#e2a362', '#72c6bd', '#7890bd', '#a97798', '#d5cbb3', '#739a65'] as const;
 export const STUDIO_PARTS = {
   chassis: { name: 'Chassis', price: 280 },
@@ -292,4 +292,22 @@ export function studioPlacement(house: string, slot: StudioSlot) {
     ...toWorld(building, x, 0.08, z),
     rotation: building.rotation + (front ? Math.PI : (side * -Math.PI) / 2),
   };
+}
+
+// Furniture sizes in local metres. Only the public revision changes walkable space.
+const furnitureFootprints: Partial<Record<StudioDecorKind, readonly [number, number, number]>> = {
+  sofa: [1.96, 0.88, 0.85], armchair: [0.94, 0.88, 0.86], bed: [1.4, 0.56, 1.86],
+  'dining-table': [1.47, 0.77, 0.98], desk: [1.4, 0.76, 0.73],
+};
+
+export function studioProposalColliders(house: string, proposal: StudioProposal) {
+  const boxes = studioLayoutBoxes(house, proposal.layout ?? []);
+  for (const { kind, slot } of proposal.decor) {
+    const size = furnitureFootprints[kind], at = studioPlacement(house, slot);
+    if (!size || !at) continue;
+    const [width, height, depth] = size, sideways = Math.abs(Math.sin(at.rotation)) > 0.5;
+    boxes.push({ x: at.x, y: at.y + height / 2, z: at.z,
+      w: sideways ? depth : width, h: height, d: sideways ? width : depth, material: 'collision' });
+  }
+  return boxes;
 }

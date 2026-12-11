@@ -196,7 +196,10 @@ export class UI {
         'button[data-menu], button[data-action], button[data-job]',
       );
       if (!button || button.disabled) return;
-      if (button.dataset.menu) this.open(button.dataset.menu);
+      if (button.dataset.menu) {
+        if (button.dataset.menu === 'studio' && button.dataset.room) this.studio.selectHouse(button.dataset.room);
+        this.open(button.dataset.menu);
+      }
       if (button.dataset.job) {
         this.selectedJob = button.dataset.job as JobId;
         this.renderMenu();
@@ -1181,7 +1184,7 @@ export class UI {
         : 'This home is available. Use the entrance ring to occupy it.') +
       '</p>' +
       (room.owner && room.owner === this.player?.id
-        ? '<div class="house-actions"><button class="primary" data-menu="studio">Configure room</button></div>'
+        ? '<div class="house-actions"><button class="primary" data-menu="studio" data-room="' + escape(room.id) + '">Configure room</button></div>'
         : '') +
       (() => {
         const approved = this.studioView?.rooms.find((item) => room.id === item.house);
@@ -1228,7 +1231,7 @@ export class UI {
         escape(door.id) +
         '">Occupy house</button>'
       : door.owner === this.player?.id
-        ? '<button class="primary" data-menu="studio">Configure room</button>'
+        ? '<button class="primary" data-menu="studio" data-room="' + escape(door.id) + '">Configure room</button>'
         : !visitorCanEnter
         ? '<button class="primary" data-action="house-request" data-target="' +
           escape(door.id) +
