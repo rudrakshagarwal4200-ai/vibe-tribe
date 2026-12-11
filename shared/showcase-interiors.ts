@@ -1,8 +1,11 @@
-import type { ShowcaseRoomId } from './showcase.ts';
-import type { StudioProposal } from './vibe-studio.ts';
+import { BRAND_ROOMS, type ShowcaseRoomId } from './showcase.ts';
+import { EXHIBIT_FIXTURES } from './showcase-exhibit-footprints.ts';
+import type { StudioLayoutPiece, StudioProposal } from './vibe-studio.ts';
+
+export const SHOWCASE_STARTER_REVISION = 'showcase-exhibit-3';
 
 // Exact public read-backs from ten scoped Room Studio MCP drafts approved on a disposable Worker.
-export const SHOWCASE_INTERIORS: Record<ShowcaseRoomId, StudioProposal> = {
+const LEGACY_INTERIORS: Record<ShowcaseRoomId, StudioProposal> = {
   colateral: {
     title: 'CoLateral Canvas House',
     description:
@@ -308,3 +311,36 @@ export const SHOWCASE_INTERIORS: Record<ShowcaseRoomId, StudioProposal> = {
     projectUrl: 'https://learnvestige.app',
   },
 };
+
+// Each of the three editable solids now describes a real workstation. These markers are
+// ordinary, valid Studio geometry, so existing MCP clients can keep, remove or replace one.
+export const SHOWCASE_INTERIORS = Object.fromEntries(BRAND_ROOMS.map(room => [
+  room.id, { ...LEGACY_INTERIORS[room.id], layout: EXHIBIT_FIXTURES[room.id].map(({ x, z, w, h, d }) => ({
+    x, z, w, h, d, y: Math.ceil((0.05 + h / 2) * 100) / 100, color: room.color,
+  })) },
+])) as Record<ShowcaseRoomId, StudioProposal>;
+
+const pieceKey = (p: StudioLayoutPiece) => [p.x, p.y, p.z, p.w, p.h, p.d, p.color.toLowerCase()].join('/');
+const kitKeys = new Map(BRAND_ROOMS.map(({ id }) => [id as string, {
+  legacy: LEGACY_INTERIORS[id].layout!.map(pieceKey), current: SHOWCASE_INTERIORS[id].layout!.map(pieceKey),
+}]));
+
+export function showcaseKit(house: string, layout: readonly StudioLayoutPiece[] = []) {
+  const kits = kitKeys.get(house);
+  if (!kits) return;
+  const values = layout.map(pieceKey);
+  // Saved, unmodified starter kits can have extra pieces, and field or array order may differ.
+  const legacy = new Set(kits.legacy);
+  if (values.length >= legacy.size && kits.legacy.every(key => values.includes(key))) {
+    // Consume a single copy of each kit part. Duplicates added by the curator remain editable.
+    return { fixtures: [0, 1, 2], extra: layout.filter((_, i) => !legacy.delete(values[i])) };
+  }
+  const fixtures: number[] = [];
+  const extra = layout.filter((_, i) => {
+    const index = kits.current.indexOf(values[i]);
+    if (index < 0 || fixtures.includes(index)) return true;
+    fixtures.push(index);
+    return false;
+  });
+  return { fixtures, extra };
+}

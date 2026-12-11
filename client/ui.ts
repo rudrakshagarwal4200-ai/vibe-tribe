@@ -48,11 +48,12 @@ const snapshotMenus = new Set(['build', 'context', 'contracts', 'jobs', 'laws', 
 
 const money = (n: number) => `$${Math.floor(n).toLocaleString('en-US')}`;
 export interface AimTarget {
-  kind: 'door' | 'entrance' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island' | 'bike';
+  kind: 'door' | 'entrance' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island' | 'bike' | 'exhibit' | 'showcase-terminal';
   id: string;
   title: string;
   detail: string;
   hint: string;
+  exhibitPart?: 0 | 1 | 2 | 'illustration';
 }
 export interface Settings {
   volume: number;
@@ -720,6 +721,7 @@ export class UI {
     this.aim = target;
     this.el('target').hidden = !target || !!this.menu;
     if (!target) return;
+    this.el('target').classList.toggle('exhibit-prompt', target.kind === 'exhibit' || target.kind === 'showcase-terminal');
     this.text('target-title', target.title);
     this.text('target-detail', target.detail);
     this.text('target-hint', target.hint);

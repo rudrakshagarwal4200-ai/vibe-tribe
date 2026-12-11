@@ -1,6 +1,8 @@
 import { BUILDINGS, HOUSES, houseFor, houseRoof, localBox, toWorld } from './map.ts';
 import type { Box } from './types.ts';
 import { showcaseRoom } from './showcase.ts';
+import { showcaseKit } from './showcase-interiors.ts';
+import { showcaseExhibitColliders } from './showcase-exhibit-footprints.ts';
 
 export { STUDIO_PROJECT_URL_LIMIT, validStudioProjectUrl } from './studio-project-url.ts';
 
@@ -232,7 +234,7 @@ export type StudioClientMessage = { type: 'studio' } & (
   | { action: 'submit'; house: string }
   | { action: 'issue-key' | 'revoke-key'; house: string }
   | { action: 'review'; house: string; revision: string; approve: boolean; note?: string }
-  | { action: 'run-app'; house: string; prop: StudioSlot; input?: number }
+  | { action: 'run-app'; house: string; prop: StudioSlot; input?: number; revision?: string; terminalRequest?: number }
   | { action: 'buy-parts'; part: StudioPart; quantity: number }
   | { action: 'buy-guide'; part: StudioCraftPart }
   | { action: 'buy-material'; quantity: number }
@@ -257,6 +259,7 @@ export type StudioServerMessage =
       message: string;
       apiKey?: string;
       house?: string;
+      terminalRequest?: number;
       partDesign?: StudioPartDesign;
       app?:
         | { kind: 'note'; text: string }
@@ -301,7 +304,12 @@ const furnitureFootprints: Partial<Record<StudioDecorKind, readonly [number, num
 };
 
 export function studioProposalColliders(house: string, proposal: StudioProposal) {
-  const boxes = studioLayoutBoxes(house, proposal.layout ?? []);
+  const kit = showcaseKit(house, proposal.layout);
+  const boxes = studioLayoutBoxes(house, kit?.extra ?? proposal.layout ?? []);
+  if (kit?.fixtures.length) {
+    const parts = showcaseExhibitColliders(house);
+    for (const i of kit.fixtures) boxes.push(parts[i]);
+  }
   for (const { kind, slot } of proposal.decor) {
     const size = furnitureFootprints[kind], at = studioPlacement(house, slot);
     if (!size || !at) continue;

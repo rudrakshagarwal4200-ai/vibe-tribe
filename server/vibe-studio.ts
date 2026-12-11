@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { RESIDENT_HOMES, fixtureFits, homeSolids } from '../shared/resident-interiors.ts';
 import { canEnterHouse, houseContains, houseFor } from '../shared/map.ts';
 import { BRAND_ROOMS, showcaseRoom } from '../shared/showcase.ts';
-import { SHOWCASE_INTERIORS } from '../shared/showcase-interiors.ts';
+import { SHOWCASE_INTERIORS, SHOWCASE_STARTER_REVISION } from '../shared/showcase-interiors.ts';
 import { atVenue } from '../shared/island-venues.ts';
 import type { Player } from '../shared/types.ts';
 import {
@@ -237,7 +237,7 @@ export class VibeStudio {
     if (!project || !proposal) return;
     return {
       house, houseName: project.name, ownerName: 'Brand Showcase',
-      revision: 'showcase-starter-2', proposal: { ...proposal, projectUrl: project.url }, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
+      revision: SHOWCASE_STARTER_REVISION, proposal: { ...proposal, projectUrl: project.url }, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
     };
   }
 
@@ -513,6 +513,8 @@ export class VibeStudio {
         current.approved = current.draft!;
         delete current.draft;
         current.interactions = [];
+        if (this.data.showcaseResponses)
+          this.data.showcaseResponses = this.data.showcaseResponses.filter((entry) => entry.house !== current.house);
       }
       current.status = approve ? 'approved' : 'returned';
       current.note = typeof note === 'string' ? note : '';
@@ -773,19 +775,25 @@ export class VibeStudio {
     const project = showcaseRoom(msg.house);
     const accessible = project ? atVenue(player, project) : door &&
       canEnterHouse(player, door, this.game.now()) && houseContains(msg.house, player);
-    const app = room?.approved?.proposal.decor.find((decor) => decor.slot === msg.prop)?.app;
+    const published = this.published(msg.house);
+    const app = published?.proposal.decor.find((decor) => decor.slot === msg.prop)?.app;
     if (
-      !room ||
+      !published ||
       !app ||
       !placement ||
       !accessible ||
       !this.game.reachable(player, { ...placement, y: placement.y + 1.2 }, 3.5)
     )
       throw new StudioError('Stand near an approved terminal inside a property you can enter.');
+    if (msg.revision !== undefined && msg.revision !== published.revision)
+      throw new StudioError('This terminal has changed. Look at the new display before using it.');
     if (app.kind === 'note') return { kind: 'note', text: app.text };
     if (app.kind === 'poll' && msg.input !== undefined && msg.input !== 0 && msg.input !== 1)
       throw new StudioError('Choose one of the two poll options.');
-    const votes = room.interactions.find((entry) => entry.slot === msg.prop)?.votes ?? [[], []];
+    const votes = (room?.approved
+      ? room.interactions.find((entry) => entry.slot === msg.prop)
+      : this.data.showcaseResponses?.find((entry) => entry.house === msg.house && entry.slot === msg.prop &&
+          entry.revision === published.revision))?.votes ?? [[], []];
     const selected = votes.findIndex((voters) => voters.includes(player.id));
     const next = app.kind === 'counter' ? 0 : msg.input;
     let counts: [number, number] = [votes[0].length, votes[1].length];
@@ -793,11 +801,24 @@ export class VibeStudio {
       if (selected < 0 && counts[0] + counts[1] >= VOTE_CAP)
         throw new StudioError('This terminal has reached its visitor limit.');
       counts = this.transact(() => {
-        const current = this.room(msg.house)!;
-        let entry = current.interactions.find((entry) => entry.slot === msg.prop);
-        if (!entry) {
-          entry = { slot: msg.prop, votes: [[], []] };
-          current.interactions.push(entry);
+        const current = this.room(msg.house);
+        let entry: StudioSaveRoom['interactions'][number];
+        if (current?.approved) {
+          const saved = current.interactions.find((entry) => entry.slot === msg.prop);
+          entry = saved ?? { slot: msg.prop, votes: [[], []] };
+          if (!saved) current.interactions.push(entry);
+        } else {
+          if (!project) throw new StudioError('This public terminal is unavailable.');
+          const records = (this.data.showcaseResponses ??= []);
+          let saved = records.find((entry) => entry.house === project.id && entry.slot === msg.prop);
+          if (!saved) {
+            saved = { house: project.id, slot: msg.prop, revision: published.revision, votes: [[], []] };
+            records.push(saved);
+          } else if (saved.revision !== published.revision) {
+            saved.revision = published.revision;
+            saved.votes = [[], []];
+          }
+          entry = saved;
         }
         if (selected >= 0) entry.votes[selected].splice(entry.votes[selected].indexOf(player.id), 1);
         entry.votes[next].push(player.id);
@@ -820,9 +841,14 @@ export class VibeStudio {
     action: Result['action'],
     ok: boolean,
     message: string,
-    extra?: Pick<Result, 'app' | 'apiKey' | 'partDesign' | 'house'>,
+    extra?: Pick<Result, 'app' | 'apiKey' | 'partDesign' | 'house' | 'terminalRequest'>,
   ): void {
     this.game.onEvent({ type: 'studio-result', action, ok, message, ...extra }, resident);
+  }
+
+  terminalReceipt(msg: StudioClientMessage): Pick<Result, 'house' | 'terminalRequest'> | undefined {
+    return msg.action === 'run-app' && integer(msg.terminalRequest, 1, 0x7fffffff) && id(msg.house)
+      ? { house: msg.house, terminalRequest: msg.terminalRequest } : undefined;
   }
 
   handle(player: Player, msg: StudioClientMessage): void {
@@ -868,7 +894,7 @@ export class VibeStudio {
           return;
         }
         case 'run-app':
-          this.result(player.id, msg.action, true, 'Terminal opened.', { app: this.interact(player, msg) });
+          this.result(player.id, msg.action, true, 'Terminal opened.', { ...this.terminalReceipt(msg), app: this.interact(player, msg) });
           return;
         case 'buy-parts':
         case 'buy-guide':
@@ -888,6 +914,7 @@ export class VibeStudio {
         msg.action,
         false,
         error instanceof StudioError ? error.message : 'The studio could not complete the action.',
+        this.terminalReceipt(msg),
       );
     }
   }

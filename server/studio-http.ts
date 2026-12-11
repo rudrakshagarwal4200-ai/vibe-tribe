@@ -196,8 +196,12 @@ export async function studioHttp(
   const publicProfile = /^\/api\/studio\/profiles\/([a-z0-9-]{1,64})(\/image)?$/.exec(pathname);
   if (publicProfile) {
     if (request.method !== 'GET') return json({ error: 'Use GET.' }, 405, { Allow: 'GET' });
-    if (publicProfile[2]) return png(game.studio.image(publicProfile[1]));
     const profile = game.studio.published(publicProfile[1]);
+    if (publicProfile[2]) {
+      const revision = new URLSearchParams(search).get('revision');
+      if (revision !== null && revision !== profile?.revision) return json({ error: 'Artwork revision unavailable.' }, 404);
+      return png(game.studio.image(publicProfile[1]));
+    }
     return profile ? json(profile) : json({ error: 'No approved studio room.' }, 404);
   }
   if (!originAllowed || search) return json({ error: 'Studio requests must use this server.' }, 403);

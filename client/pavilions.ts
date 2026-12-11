@@ -293,19 +293,14 @@ function envelope(b: Builder, index: number): void {
   b.panel(b.front, 0, (h - 0.36 + 2.99) / 2, -0.15, 2.8, h - 0.36 - 2.99, 0.3, 'lime', form.wall);
   for (const s of [-1, 1]) b.panel(b.front, s * 1.46, 1.49, -0.1, 0.12, 2.98, 0.23, 'metal', ink);
   b.panel(b.front, 0, 3.045, -0.1, 2.92, 0.125, 0.23, 'metal', ink);
-  // Building names belong above the canopy. Project URLs face into their room.
+  // Keep the building name over the canopy. The visitor's exhibition is mounted inside.
   const plaqueH = 0.57;
   const signY = Math.min(h - 0.48, form.level + 0.51),
     signW = Math.min(w * 0.65, 6.65);
   b.panel(b.front, 0, signY, 0.076, signW + 0.12, plaqueH + 0.11, 0.115, 'metal', form.trim);
   const frontName = new THREE.PlaneGeometry(signW, plaqueH);
-  signUV(frontName, index, false);
+  signUV(frontName, index);
   b.facePut(b.front, frontName, 'label', '#ffffff', 0, signY, 0.138);
-  const backName = new THREE.PlaneGeometry(Math.min(w * 0.58, 5.7), 0.52);
-  signUV(backName, index, true);
-  // Signed on the room side of its rear wall. No collision or draft layout changes.
-  const innerFace = { yaw: 0, x: 0, z: -d / 2 + 0.31, length: w };
-  b.facePut(innerFace, backName, 'label', '#ffffff', 0, h - 0.52, 0.012);
 }
 
 function roof(b: Builder): void {

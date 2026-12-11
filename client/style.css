@@ -668,6 +668,22 @@ body.playing .film-grain {
   color: #e8cd97;
   white-space: pre-wrap;
 }
+/* Leave the artwork and the reticle clear when a visitor looks at the wall. */
+#target.exhibit-prompt {
+  top: auto;
+  bottom: clamp(86px, 16vh, 144px);
+  min-width: 0;
+  width: max-content;
+  max-width: min(90vw, 32rem);
+  padding: 0.5rem 1rem;
+  border: 1px solid #b09d724b;
+  border-radius: 0.55rem;
+  background: #19271ff0;
+  pointer-events: none;
+}
+.exhibit-prompt #target-title { font-size: 0.86rem; }
+.exhibit-prompt #target-detail:empty { display: none; }
+.exhibit-prompt #target-hint { margin-top: 0.13rem; color: #eed9a9; }
 #progress {
   position: absolute;
   left: 50%;

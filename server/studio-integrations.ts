@@ -83,7 +83,9 @@ export function studioTemplate(house?: string) {
     kinds: STUDIO_DECOR,
     colors: STUDIO_COLORS,
     maxProps: STUDIO_SLOTS.length,
-    ...(project ? { project: { name: project.name, description: project.description, url: project.url } } : {}),
+    ...(project ? { project: { name: project.name, description: project.description, url: project.url,
+      exhibition: 'Visitors see the approved title, description and PNG inside the house. Keep the rear display and central aisle clear. The published starter layout has three solids representing modeled workstations. Copy the unchanged solids for stations you want to keep; remove any you want to replace. A terminal with an app can be used by visitors standing beside it.',
+    } } : {}),
     layout: {
       volume: house ? studioVolume(house) : undefined,
       maximumBlocks: STUDIO_LAYOUT_LIMIT,

@@ -717,7 +717,7 @@ export class Game {
         r.lastStudioRead = now;
       } else {
         if (r.lastStudioAction !== undefined && now - r.lastStudioAction < 180) {
-          this.studio.result(id, msg.action, false, 'Please wait a moment, then try again.');
+          this.studio.result(id, msg.action, false, 'Please wait a moment, then try again.', this.studio.terminalReceipt(msg));
           return;
         }
         r.lastStudioAction = now;

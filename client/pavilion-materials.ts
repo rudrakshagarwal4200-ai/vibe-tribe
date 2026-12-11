@@ -57,35 +57,34 @@ function surfacing(kind: 'lime' | 'brick' | 'timber' | 'metal'): THREE.CanvasTex
 }
 
 // One atlas, including typography drawn at native 1024 px per sign, instead
-// of an individual texture, material and draw for every name and URL.
+// of an individual texture, material and draw for every building name.
 function signage(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 2048;
+  canvas.width = 1024;
   canvas.height = 1024;
   const c = canvas.getContext('2d')!;
   const tileH = canvas.height / BRAND_ROOMS.length;
-  for (const [i, room] of BRAND_ROOMS.entries())
-    for (const inside of [false, true]) {
-      const x = inside ? 1024 : 0;
-      const y = i * tileH;
-      c.fillStyle = '#263333';
-      c.fillRect(x, y, 1024, Math.ceil(tileH));
-      c.fillStyle = room.color;
-      c.fillRect(x + 4, y + 4, 112, tileH - 8);
-      c.fillStyle = '#ece5ce';
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.font = '600 47px sans-serif';
-      c.fillText(String(i + 1).padStart(2, '0'), x + 60, y + tileH * 0.51);
-      c.textAlign = 'left';
-      c.font = '600 18px sans-serif';
-      c.fillStyle = '#cfbf96';
-      c.fillText(inside ? 'SHOWCASE ISLAND   /   PROJECT ADDRESS' : program[i], x + 145, y + 23);
-      c.fillStyle = '#fff6de';
-      c.font = '600 47px sans-serif';
-      c.fillText(inside ? new URL(room.url).hostname.replace(/^www\./, '') : room.name, x + 143, y + 66, 828);
-    }
+  for (const [i, room] of BRAND_ROOMS.entries()) {
+    const x = 0;
+    const y = i * tileH;
+    c.fillStyle = '#263333';
+    c.fillRect(x, y, 1024, Math.ceil(tileH));
+    c.fillStyle = room.color;
+    c.fillRect(x + 4, y + 4, 112, tileH - 8);
+    c.fillStyle = '#ece5ce';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = '600 47px sans-serif';
+    c.fillText(String(i + 1).padStart(2, '0'), x + 60, y + tileH * 0.51);
+    c.textAlign = 'left';
+    c.font = '600 18px sans-serif';
+    c.fillStyle = '#cfbf96';
+    c.fillText(program[i], x + 145, y + 23);
+    c.fillStyle = '#fff6de';
+    c.font = '600 47px sans-serif';
+    c.fillText(room.name, x + 143, y + 66, 828);
+  }
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -123,13 +122,13 @@ export function pavilionMaterials(): PavilionMaterials {
   return materials;
 }
 
-export function signUV(geometry: THREE.BufferGeometry, index: number, interior: boolean): void {
+export function signUV(geometry: THREE.BufferGeometry, index: number): void {
   const uv = geometry.getAttribute('uv');
   // Half texel gutters keep an adjacent tile out of the lettering.
   for (let i = 0; i < uv.count; i++)
     uv.setXY(
       i,
-      (interior ? 0.5 : 0) + (0.001 + uv.getX(i) * 0.998) / 2,
+      0.001 + uv.getX(i) * 0.998,
       1 - (index + 0.012 + (1 - uv.getY(i)) * 0.976) / BRAND_ROOMS.length,
     );
 }

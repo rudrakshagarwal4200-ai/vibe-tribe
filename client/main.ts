@@ -7,6 +7,8 @@ import { FieldBook } from './field-book.ts';
 import { gameUrl, gameSocket } from './game-origin.ts';
 import { districtPhase } from '../shared/district-clock.ts';
 import { StudioDecorScene } from './studio-decor.ts';
+import { ShowcaseVisit } from './showcase-visit.ts';
+import { ShowcaseTerminals } from './showcase-terminals.ts';
 import { addTownDevices, aimedTownDevice } from './town-media.ts';
 import { ExpeditionScene } from './expedition-scene.ts';
 import { addTheater } from './mission-grounds.ts';
@@ -14,7 +16,7 @@ import { MissionControl } from './mission-control.ts';
 import { Theater } from './theater.ts';
 import { insideTheater } from '../shared/theater.ts';
 import { islandTarget } from './island-venues.ts';
-import { ARENA } from '../shared/island-venues.ts';
+import { ARENA, atVenue } from '../shared/island-venues.ts';
 import { TournamentControls } from './tournament.ts';
 import type { EconomyProductId } from '../shared/vibe-economy.ts';
 import { TownLife } from './town-life.ts';
@@ -22,7 +24,7 @@ import { VibePhone } from './vibe-phone.ts';
 import { PhoneQuests } from './phone-quests.ts';
 import { RoadsideHud } from './roadside-hud.ts';
 import { BICYCLE_STANDS, gasStationAt } from '../shared/roadside.ts';
-import { SHOWCASE_ISLAND } from '../shared/showcase.ts';
+import { BRAND_ROOMS, SHOWCASE_ISLAND } from '../shared/showcase.ts';
 import { AirTravel } from './air-travel.ts';
 import { Shuttle } from './shuttle.ts';
 import { SessionRetry } from './session-retry.ts';
@@ -181,6 +183,9 @@ const city = new City(scene, renderer);
 const townLife = new TownLife(scene);
 void preloadResidents();
 const studioDecor = new StudioDecorScene(scene);
+const exhibits = new ShowcaseVisit(scene);
+const showcaseTerminals = new ShowcaseTerminals(send, (text) => ui.notice(text));
+const exhibitSight = new THREE.Vector3();
 const roomTour = new RoomTour(() => ui.open('studio'));
 let draftInView: Parameters<typeof ui.studio.applyPreview>[0];
 addTownDevices(scene);
@@ -433,6 +438,8 @@ ui.studio.sessionToken = () => accountToken ?? browserStorage.get('token') ?? un
 ui.studio.applyPreview = (draft) => {
   draftInView = draft;
   studioDecor.setPreview(draft);
+  exhibits.setPreview(draft);
+  showcaseTerminals.setPreviewHouse(draft?.house);
   city.homes.setPreview(draft);
   if (!draft && roomTour.active) { roomTour.reset(); ui.open('studio'); }
 };
@@ -649,10 +656,12 @@ function connect(name: string, password: string, account: boolean, retry: boolea
       phone.receive(msg);
     } else if (msg.type === 'phone-text' || msg.type === 'phone-text-error') phone.receiveText(msg);
     else if (msg.type === 'studio-state' || msg.type === 'studio-result') {
-      ui.studio.receive(msg);
+      if (!showcaseTerminals.receive(msg)) ui.studio.receive(msg);
       if (msg.type === 'studio-state') {
         ui.setStudioView(msg.studio);
         studioDecor.setRooms(msg.studio.rooms);
+        exhibits.setRooms(msg.studio.rooms);
+        showcaseTerminals.setRooms(msg.studio.rooms);
         city.homes.setPublished(msg.studio.rooms);
       }
     } else if (msg.type === 'theater-state' || msg.type === 'theater-peer' || msg.type === 'theater-signal') theater.receive(msg);
@@ -741,6 +750,8 @@ function connect(name: string, password: string, account: boolean, retry: boolea
     roomTour.reset();
     fieldBook.reset();
     ui.venues.reset();
+    exhibits.resetSession();
+    showcaseTerminals.reset();
     ui.meetupGroup = null;
     ui.disconnected(
       rejection ||
@@ -961,6 +972,17 @@ function aim(): AimTarget | undefined {
     detail: 'Residence entrance',
     hint: canEnterHouse(me, entrance, serverNow()) ? 'E  Enter house     C  Residence' : 'E  Residence options',
   };
+  if (predicted.y >= SHOWCASE_ISLAND.y - 0.3) {
+    const room = BRAND_ROOMS.find(project => atVenue(predicted, project, -0.16));
+    if (room) {
+      const obstacles = colliders(predicted);
+      const view = camera.getWorldDirection(exhibitSight);
+      const wall = exhibits.target(room, predicted, cameraPos, camera.position, view, obstacles);
+      if (wall) return wall;
+      const terminal = showcaseTerminals.target(predicted, cameraPos, view, 3.5, camera.position, obstacles);
+      if (terminal) return terminal;
+    }
+  }
   const venue = islandTarget(predicted);
   if (venue) return venue;
   const bikes = BICYCLE_STANDS.find(({ x, z }) => Math.hypot(predicted.x - x, predicted.z - z) < 3.25);
@@ -1215,6 +1237,14 @@ document.addEventListener('keydown', (event) => {
       return;
     }
     const t = aim();
+    if (t?.kind === 'exhibit' || t?.kind === 'showcase-terminal') {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (t.kind === 'exhibit') exhibits.activate(t, false, event.shiftKey);
+        else showcaseTerminals.activate(t, event.shiftKey);
+      }
+      return;
+    }
     if (t?.kind === 'npc') action('town-talk', t.id);
     else if (t?.kind === 'bike') action('bike-rent', t.id);
     else if (t?.kind === 'mainframe') ui.showRoom(t.id);
@@ -1315,6 +1345,11 @@ document.addEventListener('mousedown', (event) => {
   }
   if (event.button === 0) {
     const target = aim();
+    if (target?.kind === 'exhibit' || target?.kind === 'showcase-terminal') {
+      if (target.kind === 'exhibit') exhibits.activate(target, true, event.shiftKey);
+      else showcaseTerminals.activate(target, event.shiftKey);
+      return;
+    }
     if (target?.kind === 'entrance') {
       useResidenceEntrance(target.id);
       return;

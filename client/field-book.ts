@@ -41,7 +41,7 @@ const chapters = [
     image: 'islands',
     alt: 'The archipelago with the elevated Brand Showcase Island above Union District',
     steps: [
-      'Board the public shuttle south of Union Square for the elevated <strong>Brand Showcase Island</strong>. Press <kbd>E</kbd> at the landing and inside a demo room.',
+      'Board the public shuttle south of Union Square with <kbd>E</kbd>. On <strong>Brand Showcase Island</strong>, walk into a project house and face its exhibition wall. Press <kbd>E</kbd> or click to turn the display.',
       'Visit Tournament Island for the ring and cinema, Meetup Commons for group stalls, and Southwatch Bazaar for shops and decor.',
       'Select the <strong>Phone</strong> icon for calls and messages, <kbd>Y</kbd> for nearby text chat, or hold <kbd>V</kbd> to speak after enabling your microphone.',
     ],

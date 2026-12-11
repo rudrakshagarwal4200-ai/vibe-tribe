@@ -20,7 +20,8 @@ import {
   type StudioVehicleCategory,
 } from '../shared/vibe-studio.ts';
 import type { Door } from '../shared/types.ts';
-import { showcaseRoom } from '../shared/showcase.ts';
+import { BRAND_ROOMS, showcaseRoom, type ShowcaseRoomId } from '../shared/showcase.ts';
+import { SHOWCASE_INTERIORS, SHOWCASE_STARTER_REVISION } from '../shared/showcase-interiors.ts';
 
 export const PART_CAP = 30;
 export const CAR_CAP = 16;
@@ -70,6 +71,10 @@ export interface SavedRental {
 }
 export interface StudioSave {
   rooms: StudioSaveRoom[];
+  /** Built-in project houses have no player owner. Their public visitor responses live separately. */
+  showcaseResponses?: {
+    house: ShowcaseRoomId; revision: string; slot: StudioSlot; votes: [string[],string[]];
+  }[];
   inventory: StudioInventory[];
   listings: SavedListing[];
   rentals: SavedRental[];
@@ -223,7 +228,7 @@ export function validStudioSave(
 ): value is StudioSave {
   if (
     !record(value) ||
-    !only(value, ['rooms', 'inventory', 'listings', 'rentals']) ||
+    !only(value, ['rooms', 'inventory', 'listings', 'rentals', 'showcaseResponses']) ||
     !Array.isArray(value.rooms) ||
     !Array.isArray(value.inventory) ||
     value.inventory.length > residents.size ||
@@ -240,6 +245,24 @@ export function validStudioSave(
     doors.some((door) => door.id === house && door.owner === owner);
   const known = (candidate: unknown): candidate is string =>
     typeof candidate === 'string' && residents.has(candidate);
+  if (value.showcaseResponses !== undefined) {
+    const records = value.showcaseResponses;
+    if (!Array.isArray(records) || records.length > BRAND_ROOMS.length * STUDIO_SLOTS.length ||
+      !records.every((entry) => {
+        if (!record(entry) || !only(entry, ['house', 'revision', 'slot', 'votes']) ||
+          typeof entry.house !== 'string' || !validSlot(entry.slot) || !id(entry.revision) ||
+          !Array.isArray(entry.votes) || entry.votes.length !== 2 ||
+          !entry.votes.every((group) => Array.isArray(group) && group.length <= VOTE_CAP && group.every(known))) return false;
+        const project = showcaseRoom(entry.house);
+        if (!project) return false;
+        const voters = entry.votes.flat();
+        if (voters.length > VOTE_CAP || !unique(voters)) return false;
+        // An older starter revision can be restored and rotated out without invalidating a world save.
+        if (entry.revision !== SHOWCASE_STARTER_REVISION) return true;
+        const app = SHOWCASE_INTERIORS[project.id].decor.find(({ slot }) => slot === entry.slot)?.app;
+        return app?.kind === 'poll' || (app?.kind === 'counter' && entry.votes[1].length === 0);
+      }) || !unique(records.map(({house, slot}) => house + ':' + slot))) return false;
+  }
   const { rooms, inventory, listings, rentals } = value;
   if (
     !rooms.every((room) => {

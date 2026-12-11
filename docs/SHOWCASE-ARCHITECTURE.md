@@ -2,6 +2,14 @@
 
 The two rows of public houses face one shared promenade on an island 104 metres across, 72 metres above Union District. Board the shuttle south of Union Square with **E**, then follow **Project Houses** from the upper landing. Each building keeps the project ID, website, dimensions and open doorway used by its Room Studio workspace.
 
+### Visiting a project
+
+Walk into a house and look at the framed display on the rear wall. From a few steps away, press **E** or **click** to change the exhibit on the wall. Looking away or walking back toward the door clears the prompt. Each visitor can browse at their own pace.
+
+In **VITAL**, walk between the weight bench and the hydration station to flip through the training, water and food journal. Click the illustration, or press **Shift+E**, to log a practice entry. In **YipLabs.be**, use the same action to open the bake list, flower list or pottery collection inside a sample storefront. Click a named tab at the bottom of either board to go straight to that example. The other houses present a map-making canvas, a sample deployment, a broadcast desk, a community noticeboard, focus sessions, a freelancer’s portfolio, a call desk and an illustrated archive. These are local exhibit examples, available without opening the project websites.
+
+A curator’s approved title, description and PNG go on the wall. Longer descriptions have multiple pages; artwork also gets a full page. If an approved cabinet or backdrop would cover the display, the frame can hang on a clearer side wall. Where a project has a terminal, look at its screen and use the action shown there. For a two-choice poll, **E** votes for the first option and **Shift+E** for the second. Opening a room or reading the question does not cast a vote.
+
 | Project | Architecture | Interior detail |
 | --- | --- | --- |
 | [CoLateral](https://colateralai.com) | North-light atelier: three sawtooth roof bays, timber frames and steel sash | A shared drafting surface and scale model |
@@ -27,8 +35,8 @@ The roof render mesh and physical surface both use the section in `shared/showca
 
 1. In **Room Studio**, the district curator selects a project house. Under **API & MCP**, choose **Create room key**. The key grants access to that house's design workspace.
 2. In an MCP client that supports **Streamable HTTP**, use the URL copied from Studio (locally, `http://127.0.0.1:8841/api/studio/mcp`) and set the room key as the Bearer token. The agent calls `room_template` to get the project brief, available finishes and furniture, and the buildable dimensions.
-3. Ask for a concrete change, for example: “Give Hey Quad a quiet listening booth along the back wall, and keep the doorway clear.” The agent sends the proposed design through `save_room_draft`. Studio validates the dimensions and keeps that revision private. The agent can call `get_room_draft` to check what was saved.
-4. A curator inspects the draft in the house and approves that revision in **Admin panel → Room reviews**. Visitors then see it at the same room profile URL. Revoke the room key in **API & MCP** to end the agent's access.
+3. Ask for a concrete change, for example: “Give Hey Quad a quiet listening booth along a side wall, with a clear view of the exhibit.” The published starter layout includes three furniture footprints. Keeping a footprint keeps its modeled furniture; replacing it changes that station. The agent submits the design through `save_room_draft`. Studio validates the dimensions and keeps that revision private. The agent can call `get_room_draft` to check what was saved.
+4. A curator inspects the draft in the house and approves that revision in **Admin panel → Room reviews**. Visitors then see the furnishings, project notes and artwork in the house. The public profile remains available for sharing. Revoke the room key in **API & MCP** to end the agent's access.
 
 The room key is separate from a model provider key. **AI chat** in Studio can send a request directly to the selected provider; an external agent can instead use its own model and talk to the house through MCP. Both workflows produce a reviewable room interior. The island, roof shapes, and shuttle are built into the game.
 

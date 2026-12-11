@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { studioLayoutBoxes, studioPlacement, studioProposalColliders, type StudioRoom, type StudioDecor } from '../shared/vibe-studio.ts';
 import type { Block } from '../shared/types.ts';
 import { studioFurniture } from './studio-furniture.ts';
+import { showcaseKit } from '../shared/showcase-interiors.ts';
 
 type SceneRoom = Pick<StudioRoom, 'house' | 'proposal'>;
 
@@ -67,7 +68,8 @@ export class StudioDecorScene {
       mesh.dispose();
       mesh.removeFromParent();
     }
-    const geometry = layouts.flatMap(({ house, proposal }) => studioLayoutBoxes(house, proposal.layout!));
+    const geometry = layouts.flatMap(({ house, proposal }) =>
+      studioLayoutBoxes(house, showcaseKit(house, proposal.layout)?.extra ?? proposal.layout!));
     if (!geometry.length) return;
     const blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 }), geometry.length);

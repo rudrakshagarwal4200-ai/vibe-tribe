@@ -1,6 +1,5 @@
 import {
   ARENA,
-  BRAND_ROOMS,
   ISLAND_STREETS,
   MEETUP,
   MEETUP_STALLS,
@@ -16,15 +15,6 @@ import type { City } from './world.ts';
 import { addShowcaseIsland } from './showcase-island.ts';
 
 export function islandTarget(position: Vec3): AimTarget | undefined {
-  const brand = BRAND_ROOMS.find((room) => atVenue(position, room));
-  if (brand)
-    return {
-      kind: 'island',
-      id: brand.id,
-      title: brand.name,
-      detail: brand.description,
-      hint: 'E · Project details',
-    };
   const shop = BAZAAR_SHOPS.find((room) => atVenue(position, room));
   if (shop)
     return { kind: 'island', id: shop.id, title: shop.name, detail: shop.category, hint: 'E · Browse shop' };

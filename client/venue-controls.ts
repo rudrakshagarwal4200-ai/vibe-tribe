@@ -13,6 +13,7 @@ import {
 } from '../shared/island-venues.ts';
 import type { Vec3 } from '../shared/types.ts';
 import type { EconomyProductView } from '../shared/vibe-economy.ts';
+import { SHOWCASE_EXHIBITS } from '../shared/showcase-exhibits.ts';
 
 type State = Extract<IslandServerMessage, { type: 'island-state' }>;
 
@@ -163,11 +164,6 @@ export class VenueControls {
 
   render(admin: boolean, id: string | undefined, product?: EconomyProductView): string {
     const safe = this.escape;
-    const brand = BRAND_ROOMS.find(({ id }) => id === this.site);
-    if (brand)
-      return `<section class="studio-box"><h2>${safe(brand.name)}</h2><p>${safe(brand.description)}</p>
-      <a class="studio-link" href="${safe(brand.url)}" target="_blank" rel="noopener noreferrer">Open ${safe(brand.name)} ↗</a>
-      <a class="studio-link" href="/profile.html?room=${encodeURIComponent(brand.id)}" target="_blank" rel="noopener">Room profile ↗</a></section>`;
     const shop = BAZAAR_SHOPS.find(({ id }) => id === this.site);
     if (shop) return renderBazaarShop(shop, product, safe);
     if (this.site === SHOWCASE.id)
@@ -305,7 +301,9 @@ export class VenueControls {
     ctx.fillText(brand.name, 34, 203, 700);
     ctx.font = '400 25px sans-serif';
     ctx.fillText(brand.description, 36, 251, 700);
-    ctx.fillText(new URL(brand.url).hostname, 36, 312);
+    const number = BRAND_ROOMS.indexOf(brand) + 1;
+    ctx.font = '600 23px sans-serif';
+    ctx.fillText('House ' + String(number).padStart(2, '0') + '  /  ' + SHOWCASE_EXHIBITS[brand.id].eyebrow, 36, 312);
     this.texture.needsUpdate = true;
   }
 
