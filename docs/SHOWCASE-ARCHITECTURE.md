@@ -10,6 +10,11 @@ In **VITAL**, walk between the weight bench and the hydration station to flip th
 
 A curator’s approved title, description and PNG go on the wall. Longer descriptions have multiple pages; artwork also gets a full page. If an approved cabinet or backdrop would cover the display, the frame can hang on a clearer side wall. Where a project has a terminal, look at its screen and use the action shown there. For a two-choice poll, **E** votes for the first option and **Shift+E** for the second. Opening a room or reading the question does not cast a vote.
 
+| Inside the VITAL gym | Inside the YipLabs design workshop |
+| --- | --- |
+| ![A barbell rack and hydration station flank VITAL’s illustrated training journal.](images/showcase-vital-room.webp) | ![A computer, phone and miniature storefront sit beside the YipLabs display.](images/showcase-yiplabs-room.webp) |
+| [Water journal close-up](images/showcase-vital-journal.webp) | [Storefront catalog close-up](images/showcase-yiplabs-storefront.webp) |
+
 | Project | Architecture | Interior detail |
 | --- | --- | --- |
 | [CoLateral](https://colateralai.com) | North-light atelier: three sawtooth roof bays, timber frames and steel sash | A shared drafting surface and scale model |

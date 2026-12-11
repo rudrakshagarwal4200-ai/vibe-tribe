@@ -714,14 +714,15 @@ const illustrate: Record<ShowcaseRoomId, (c: Ctx, step: number) => void> = {
   vestige: archiveArt,
 };
 
-function header(c: Ctx, room: Room, label: string, accent: string) {
+function header(c: Ctx, room: Room, label: string, accent: string, subtitle?: string) {
   rect(c, 0, 0, W, H, paper);
   rect(c, 0, 0, W, 61, mix(room.color, '#1b302d', 0.49));
   rect(c, 0, 0, 8, 61, accent);
-  type(c, room.name, 26, 42, 33, '#f7f1e3', 740, FONT, 363);
+  type(c, room.name, 26, subtitle ? 30 : 42, subtitle ? 29 : 33, '#f7f1e3', 740, FONT, 363);
+  if (subtitle) type(c, subtitle, 26, 52, 17, '#f5f1df', 500, FONT, W - 52);
   c.font = `650 17px ${FONT}`;
   const width = c.measureText(label).width;
-  type(c, label, W - 28 - width, 37, 17, '#f3e9d5', 650);
+  type(c, label, W - 28 - width, subtitle ? 28 : 37, 17, '#f3e9d5', 650);
 }
 type SessionDemo = { journal: [number, number, number]; shops: [boolean, boolean, boolean] };
 const newDemo = (): SessionDemo => ({ journal: [0, 0, 0], shops: [false, false, false] });
@@ -881,7 +882,7 @@ function paintSample(c: Ctx, room: Room, index: number, demo: SessionDemo) {
   const catalog = room.id === 'yiplabs' && demo.shops[index] ? shopSamples[index] : undefined;
   const added = room.id === 'vital' ? demo.journal[index] : 0;
   const action = sampleVerb(room.id, index, demo);
-  header(c, room, exhibit.eyebrow, sample.accent);
+  header(c, room, exhibit.eyebrow, sample.accent, room.description);
   type(
     c,
     (catalog ? sample.title : exhibit.title).toUpperCase(),

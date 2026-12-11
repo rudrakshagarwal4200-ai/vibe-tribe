@@ -31,6 +31,8 @@ Press **E** at a bicycle stand to borrow a bike. Cars and bicycles use **↑** t
 
 Run `npm run preview:district` for a separate local world, then open [localhost:8841](http://127.0.0.1:8841/). Choose **M → Showcase shuttle**, walk to the landing south of Union Square and press **E**. The eight-seat shuttle rises 72 metres to the [ten project houses](docs/SHOWCASE-ARCHITECTURE.md). Press **E** at the upper landing to return.
 
+Inside a project house, walk up to its exhibit. **E** turns the wall display, and clicking a named tab selects that example. Try logging a glass of water in VITAL or opening a storefront catalog in YipLabs. Approved project descriptions and artwork appear on the walls.
+
 In **Settings → Graphics quality**, **Adaptive** adjusts the 3D resolution as frame times change. **Native** uses the display resolution up to 3840 × 2160 with efficient lighting; **Cinematic** adds soft shadows. **Performance** caps the scene at 1080p. Settings shows the actual 3D resolution. Menus and the shuttle display stay at screen resolution.
 
 ### Local owner account
