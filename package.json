@@ -13,6 +13,7 @@
     "prepreview:district": "npm run build",
     "preview:district": "node --import tsx scripts/preview-district.ts",
     "build": "vite build",
+    "preview:coast": "npm run build && wrangler dev --local --ip 127.0.0.1 --port 8808 --persist-to .wrangler/coastal-preview",
     "start": "wrangler dev",
     "start:breeze": "node scripts/breeze-start.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",

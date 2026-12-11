@@ -33,8 +33,18 @@ export function preloadResidents() {
   })());
 }
 
+// The guides beside the fountain should be recognizable at a glance.
+const squareResidents = new Map<string, Look>([
+  ['square-host', 'nia'],
+  ['meetup-host', 'rei'],
+  ['gardener', 'sol'],
+  ['weaver', 'marin'],
+]);
+
 function lookFor(id: string, suited: boolean): Look {
   if (suited) return 'rory';
+  const local = squareResidents.get(id);
+  if (local) return local;
   let hash = 5381;
   for (const char of id) hash = (Math.imul(hash, 33) ^ char.charCodeAt(0)) >>> 0;
   return looks[hash % (looks.length - 1)];

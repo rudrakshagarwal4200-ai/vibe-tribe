@@ -19,6 +19,8 @@ Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in o
 
 The Vibe Coast edition adds a coastal world, animated human characters, and seven [outdoor advertising placements](docs/VIBE-TRIBE.md#outdoor-advertising). See [asset credits](docs/COASTAL-ASSETS.md) for source and license information.
 
+To explore the coast in a separate local world, run `npm run preview:coast` and open [localhost:8808](http://127.0.0.1:8808/).
+
 The twelve resident houses come furnished. Step onto a house’s entrance ring, choose **Occupy house**, then **Enter house**. Walk forward to see the kitchen, living room, bedroom and workspace. If you’ve closed the panel, press **E** on the ring to open your front door or **C** to reopen the options.
 
 Press **E** at a bicycle stand to borrow a bike. Cars and bicycles use **↑** to accelerate, **↓** to slow down and reverse, and **← / →** to steer. **WASD** also works; **Space** brakes and **G** dismounts once stopped.
