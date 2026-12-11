@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Box3, BoxGeometry, Color, Group, InstancedMesh, Mesh, Scene } from 'three';
 import { StudioDecorScene } from '../client/studio-decor.ts';
+import { RoomChatInput } from '../client/room-chat-input.ts';
 import { generateStudioProposal } from '../server/studio-integrations.ts';
 import { HOUSES } from '../shared/map.ts';
 import type { StudioProposal } from '../shared/vibe-studio.ts';
@@ -9,6 +10,29 @@ import { STUDIO_SLOTS, studioProposalColliders, studioPlacement } from '../share
 import { studioTemplate } from '../server/studio-integrations.ts';
 
 const house = HOUSES[0].id;
+test('a failed design request keeps its room prompt for retry; success clears only the submitted text', () => {
+  const input = new RoomChatInput();
+  const other = HOUSES[1].id;
+  input.edit(house, '  Add a walnut desk  ');
+  input.edit(other, 'A different house');
+  input.sent(house, 'Add a walnut desk');
+  assert.equal(input.finish(false, other), undefined);
+  assert.equal(input.pending?.house, house);
+  assert.equal(input.finish(false, house), house);
+  assert.equal(input.pending, undefined);
+  assert.equal(input.value(house), '  Add a walnut desk  ');
+  input.sent(house, input.value(house).trim());
+  input.edit(house, 'Move the bed next');
+  assert.equal(input.finish(true, house), house);
+  assert.equal(input.value(house), 'Move the bed next');
+  input.sent(house, 'Move the bed next');
+  input.finish(true, house);
+  assert.equal(input.value(house), '');
+  assert.equal(input.value(other), 'A different house');
+  input.clear();
+  assert.equal(input.value(other), '', 'sign-out clears the composer');
+});
+
 const published: StudioProposal = {
   title: 'Garden office',
   description: 'A desk for meeting visitors.',

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
@@ -81,6 +82,29 @@ function setup() {
   };
   return { game, resident, admin, customer, house, door, send, events, now: () => time };
 }
+
+test('opening Room Studio allows an immediate save, and rapid edits get a retry message without mutating the house', () => {
+  const { game, resident, customer, events, house, send } = setup();
+  const direct = (msg: StudioClientMessage) => {
+    events.clear();
+    game.handle(resident.id, msg);
+    return events.get(resident.id) ?? [];
+  };
+  const refresh = { type: 'studio', action: 'state' } as const;
+  assert.equal(direct(refresh)[0]?.type, 'studio-state');
+  assert.deepEqual(direct(refresh), [], 'read refreshes are still bounded');
+  const save = { type: 'studio', action: 'save-draft', house, proposal: studioFixture } as const;
+  assert.ok(direct(save).some((event) => event.type === 'studio-result' && event.ok));
+  const edited = { ...save, proposal: { ...studioFixture, title: 'An edited house' } };
+  const refused = direct(edited);
+  assert.equal(refused.length, 1);
+  assert.ok(refused[0].type === 'studio-result' && !refused[0].ok && refused[0].action === 'save-draft');
+  assert.match(refused[0].message, /try again/i);
+  assert.equal(events.has(customer.id), false, 'only the writer gets the failure');
+  assert.equal(game.studio.view(resident.id).owned?.draft?.title, studioFixture.title);
+  assert.equal(send(resident.id, edited)?.ok, true);
+  assert.equal(game.studio.view(resident.id).owned?.draft?.title, edited.proposal.title);
+});
 
 test('catalog furniture saved privately and via an external agent is visible to visitors only after admin approval', () => {
   const { game, resident, customer, admin, house, send } = setup();
@@ -573,7 +597,7 @@ test(
         };
         const timer = setTimeout(() => {
           ws.off('message', message);
-          reject(new Error(`Timed out waiting for ${type}`));
+          reject(new Error(`Timed out waiting for ${type}${action ? ' (' + action + ')' : ''}`));
         }, 7000);
         ws.on('message', message);
       });
@@ -586,14 +610,24 @@ test(
       await welcome;
       return ws;
     };
-    const send = (ws: WebSocket, action: string, extra = {}) => {
+    const lastReply = new WeakMap<WebSocket, number>();
+    const send = async (ws: WebSocket, action: string, extra = {}) => {
+      // The game rate-limits a resident's Studio writes less than 180 ms apart.
+      // Pace repeated commands from the last acknowledgement so fast local HTTP is safe.
+      const previous = lastReply.get(ws);
+      if (previous !== undefined) {
+        const remaining = 200 - (performance.now() - previous);
+        if (remaining > 0) await delay(Math.ceil(remaining));
+      }
       const result = wait<Extract<StudioServerMessage, { type: 'studio-result' }>>(
         ws,
         'studio-result',
         action,
       );
       ws.send(JSON.stringify({ type: 'studio', action, house, ...extra }));
-      return result;
+      const reply = await result;
+      lastReply.set(ws, performance.now());
+      return reply;
     };
     const get = (path: string, token?: string, init?: RequestInit) =>
       fetch(app.base + path, {

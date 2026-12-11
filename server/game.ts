@@ -139,6 +139,7 @@ type Runtime = {
   lastInput: number;
   lastAction: number;
   lastStudioAction?: number;
+  lastStudioRead?: number;
   lastEconomyAction?: number;
   lastShot: number;
   lastChat: number;
@@ -707,8 +708,16 @@ export class Game {
     if (msg.type === 'studio') {
       if (!this.options.vibeTribe || p.deadUntil) return;
       const now = this.now();
-      if (r.lastStudioAction !== undefined && now - r.lastStudioAction < 180) return;
-      r.lastStudioAction = now;
+      if (msg.action === 'state') {
+        if (r.lastStudioRead !== undefined && now - r.lastStudioRead < 180) return;
+        r.lastStudioRead = now;
+      } else {
+        if (r.lastStudioAction !== undefined && now - r.lastStudioAction < 180) {
+          this.studio.result(id, msg.action, false, 'Please wait a moment, then try again.');
+          return;
+        }
+        r.lastStudioAction = now;
+      }
       this.studio.handle(p, msg);
       return;
     }
@@ -820,7 +829,7 @@ export class Game {
         p.emote = { name: target as DistrictEmote, start, end: start + 2300 };
       }
       if (msg.action === 'interact' && this.doors.some((door) => door.id === target))
-        this.interact(p, target);
+        this.interact(p, target, msg.value === 'open');
       if (['door-lock', 'door-title', 'door-coowner'].includes(msg.action))
         this.doorAction(p, msg.action, target, msg.value);
       return;
@@ -1931,7 +1940,7 @@ export class Game {
     this.notice(owner.id, `${p.name} left you a $${amount} tip.`, 'success');
     this.sound('cash', jar);
   }
-  interact(p: Player, target: string): void {
+  interact(p: Player, target: string, openOnly = false): void {
     const d = this.activeDoors.find((v) => v.id === target);
     if (d) {
       if (!this.reachable(p, { x: d.x, y: (d.y ?? 0) + 1.4, z: d.z }, INTERACT_RANGE, undefined, d.id))
@@ -1951,7 +1960,7 @@ export class Game {
         this.notice(p.id, 'Locked. You need keys or a lockpick.', 'error');
         return;
       }
-      this.setDoor(d, !d.open);
+      if (!openOnly || !d.open) this.setDoor(d, openOnly || !d.open);
       return;
     }
     const e = this.entities.get(target);

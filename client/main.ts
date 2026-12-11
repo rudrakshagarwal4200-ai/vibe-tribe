@@ -49,11 +49,13 @@ import {
 import { GameAudio } from './audio.ts';
 import { ProximityVoice } from './voice.ts';
 import { UI, type AimTarget } from './ui.ts';
+import { faceEntrance, residenceAtRing, residenceExitAt } from './residence-entrance.ts';
 import { EYE_HEIGHT, JOBS, PROPS, PROTOCOL, TICK_RATE, WEAPONS, entitySize } from '../shared/catalog.ts';
 import {
   VIBE_BLOCKS,
   HOUSES,
   VIBE_MAINFRAMES,
+  canEnterHouse,
   doorBox,
   houseEntryBarriers,
   houseFor,
@@ -416,6 +418,10 @@ ui.studio.drive = (id) => {
 ui.services.send = send;
 ui.services.drive = ui.studio.drive;
 ui.onAction = (name, target, value) => {
+  if (name === 'house-enter' && target) {
+    useResidenceEntrance(target);
+    return;
+  }
   if (name === 'tournament-queue' && target) {
     send({ type: 'tournament', action: 'queue', style: target });
     return;
@@ -742,11 +748,12 @@ function heartbeat(): void {
   if (myId) send({ type: 'ping', time: Date.now(), background: document.hidden });
 }
 window.setInterval(heartbeat, 5000);
-// A slow WebGL frame must not let the server's 500 ms vehicle input timeout cut the throttle.
-// Normal frames already send at 30 Hz. This only refreshes the *current* controls during a stall.
+// The server stops movement if it hasn't heard from this tab in 500 ms.
+// Keep the current walking or driving controls fresh even if drawing a frame takes longer.
 window.setInterval(() => {
   const now = performance.now();
-  if (!driven || !me || !ui.playing || recovering || document.hidden || mission.overridesMovement || tournament.playing ||
+  if (!me || !ui.playing || recovering || document.hidden || (!driven && !controlsActive()) ||
+      mission.overridesMovement || tournament.playing ||
       socket?.readyState !== WebSocket.OPEN || now - lastInputTime < 150) return;
   send({ type: 'input', input: makeInput() });
   lastInputTime = now;
@@ -771,7 +778,7 @@ function colliders(): Box[] {
     ...city.homes.colliders,
     ...studioDecor.colliders,
     ...(state?.doors.filter((d) => !d.open).map(doorBox) ?? []),
-    ...(me && state ? houseEntryBarriers(me, predicted, state.doors) : []),
+    ...(me && state ? houseEntryBarriers(me, predicted, state.doors, serverNow()) : []),
     ...(state?.entities.filter((e) => !(e.fading && e.fadeUntil > serverNow())).map(entityBox) ?? []),
   ];
 }
@@ -872,11 +879,36 @@ function predictMovement(input: Input, boxes: Box[]): void {
   if (driven) driveVehicle(predicted, driven, input, 1 / TICK_RATE, boxes);
   else movePlayer(predicted, input, 1 / TICK_RATE, boxes, Boolean(state?.districtClock));
 }
+function useResidenceEntrance(id: string): void {
+  if (!state || !me || me.deadUntil || driven || shuttle.riding) return;
+  const door = residenceAtRing(predicted, state.doors);
+  if (!door || door.id !== id) {
+    ui.notice('Stand in the entrance ring to enter the house.');
+    return;
+  }
+  if (!canEnterHouse(me, door, serverNow())) {
+    ui.showHouse(id);
+    return;
+  }
+  houseOnEntry = id;
+  yaw = faceEntrance(predicted, door);
+  pitch = -0.04;
+  action('interact', id, 'open');
+  if (ui.menu) ui.close();
+  else if (!controlsActive()) lock();
+  ui.notice('Walk forward through the front door.');
+}
 function aim(): AimTarget | undefined {
   if (tournament.playing) return;
   if (!state || !me || !arrived || me.deadUntil || driven || shuttle.riding || mission.overridesMovement || airTravel.blocksControls) return;
   const expeditionControl = mission.interaction();
   if (expeditionControl) return { kind: 'mission', id: 'mission-control', ...expeditionControl, hint: 'E  Use' };
+  const entrance = residenceAtRing(predicted, state.doors);
+  if (entrance) return {
+    kind: 'entrance', id: entrance.id, title: entrance.name,
+    detail: 'Residence entrance',
+    hint: canEnterHouse(me, entrance, serverNow()) ? 'E  Enter house     C  Residence' : 'E  Residence options',
+  };
   const venue = islandTarget(predicted);
   if (venue) return venue;
   const bikes = BICYCLE_STANDS.find(({ x, z }) => Math.hypot(predicted.x - x, predicted.z - z) < 3.25);
@@ -988,7 +1020,9 @@ function aim(): AimTarget | undefined {
       hint: 'C  Resident actions     V  Voice     Y  Text',
     };
   }
-  return target;
+  if (target) return target;
+  const exit = residenceExitAt(predicted, state.doors);
+  if (exit) return { kind: 'door', id: exit.id, title: exit.name, detail: 'Front door', hint: 'E  ' + (exit.open ? 'Close' : 'Open') + ' door' };
 }
 document.addEventListener('keydown', (event) => {
   if (fieldBook.isOpen || roomTour.active) return;
@@ -1065,6 +1099,16 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (phone.isOpen) return;
+  if ((event.code === 'KeyE' || event.code === 'KeyC') && state && me && arrived && !me.deadUntil &&
+      !driven && !shuttle.riding && !recovering && !cameraInputBlocked()) {
+    const entrance = residenceAtRing(predicted, state.doors);
+    if (entrance) {
+      event.preventDefault();
+      if (event.code === 'KeyC') ui.showHouse(entrance.id);
+      else useResidenceEntrance(entrance.id);
+      return;
+    }
+  }
   const menus: Record<string, string> = {
     F1: 'help',
     F2: 'fov',
@@ -1217,6 +1261,10 @@ document.addEventListener('mousedown', (event) => {
   }
   if (event.button === 0) {
     const target = aim();
+    if (target?.kind === 'entrance') {
+      useResidenceEntrance(target.id);
+      return;
+    }
     if (target?.kind === 'media') {
       ui.media.title = target.title;
       ui.open('media');
@@ -1465,7 +1513,12 @@ function frame(now: number): void {
         !ui.chatOpen && (!ui.menu || ui.menu === 'pause'));
       ui.target(aim());
       const house = HOUSES.find((candidate) => onHouseRing(predicted, candidate));
-      if (!house) houseOnEntry = undefined;
+      if (!house) {
+        // Crossing the ring on the way out should never interrupt a resident's walk.
+        const leaving = residenceExitAt(predicted, state.doors);
+        if (leaving) houseOnEntry = leaving.id;
+        else if (houseOnEntry && !onHouseRing(predicted, houseFor(houseOnEntry)!, 2.2)) houseOnEntry = undefined;
+      }
       else if (arrived && !driven && !roomTour.active && !shuttle.riding && !phone.isOpen && !airTravel.blocksControls && !ui.menu && !ui.chatOpen && houseOnEntry !== house.id) {
         houseOnEntry = house.id;
         ui.showHouse(house.id);

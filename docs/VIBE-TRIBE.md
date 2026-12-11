@@ -36,7 +36,9 @@ The playable district measures 240 × 240 metres and contains 17 building shells
 
 ## Connect an AI to Room Studio
 
-Occupy a house and choose **Configure room** at its entrance ring. Inside, face the mainframe and press **E** for the same option. You can also open **Room Studio** from the district menu. District admins can choose any of the ten project houses under **Room workspace**. [Open the live game](https://vibe-tribe-hackathon.apps.breezedeploy.dev/)
+In the [current build](../README.md#run-locally), step onto a numbered house’s entrance ring and choose **Occupy house**. Choose **Enter house** and walk forward to see the furnishings, or choose **Configure room** to change them. You can reopen the entrance panel with **C** on the ring. The room mainframe and **Room Studio** in the district menu also open the editor. District admins can choose any of the ten project houses under **Room workspace**.
+
+[See House 02 from the doorway and the owner's saved sofa in Room Studio.](media/house-02-walkthrough.jpg)
 
 ### Design in the game
 

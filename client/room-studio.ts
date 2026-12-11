@@ -9,6 +9,7 @@ import {
 import { districtDollars } from './district-insights.ts';
 import { gameUrl } from './game-origin.ts';
 import { roomPalette, refreshFurnitureSlot, selectFurnitureSlot } from './room-palette.ts';
+import { RoomChatInput } from './room-chat-input.ts';
 
 export const roomProfileLink = (house: string) => '/profile.html?room=' + encodeURIComponent(house);
 type Command = Exclude<StudioClientMessage, { action: 'state' }>;
@@ -27,9 +28,9 @@ export class RoomStudio {
   view?: StudioView;
   private readonly keys = new Map<string, string>();
   private readonly conversations = new Map<string, ChatMessage[]>();
+  private readonly chatInput = new RoomChatInput();
   private ai?: StudioIntegration;
   private connectionPanel: ConnectionPanel = 'chat';
-  private chatPending?: string;
   private previewHouse?: string;
   private comparePublished?: { house: string; draft: string };
   private selectedSlot: StudioSlot = 'front-left';
@@ -105,6 +106,12 @@ export class RoomStudio {
       const button = (event.target as Element).closest<HTMLButtonElement>('button[data-studio-action]');
       if (button && !button.disabled) void this.click(button);
     });
+    root.addEventListener('input', (event) => {
+      const input = event.target;
+      const house = this.workspace?.house;
+      if (house && input instanceof HTMLTextAreaElement && input.form?.dataset.studioForm === 'chat')
+        this.chatInput.edit(house, input.value);
+    });
     root.addEventListener('change', (event) => {
       const select = event.target;
       if (!(select instanceof HTMLSelectElement)) return;
@@ -167,6 +174,7 @@ export class RoomStudio {
         this.clearProviderInputs();
         this.ai = undefined;
         this.conversations.clear();
+        this.chatInput.clear();
       }
       this.refreshPreview();
       this.render();
@@ -175,20 +183,21 @@ export class RoomStudio {
     const house = message.house ?? this.workspace?.house;
     if (house && message.apiKey) this.keys.set(house, message.apiKey);
     if (house && message.ok && message.action === 'revoke-key') this.keys.delete(house);
-    if (this.generating === message.action) this.generating = undefined;
+    const chatRoom = message.action === 'generate' ? this.chatInput.finish(message.ok, house) : undefined;
+    if (this.generating === message.action && (message.action !== 'generate' || !this.chatInput.pending))
+      this.generating = undefined;
     if (house && message.action === 'save-draft' && message.ok) {
       this.comparePublished = undefined;
       this.refreshPreview();
     }
-    if (message.action === 'generate' && this.chatPending && (!house || house === this.chatPending)) {
-      const edited = this.roomWorkspace(this.chatPending);
+    if (chatRoom) {
+      const edited = this.roomWorkspace(chatRoom);
       const description = message.ok ? edited?.draft?.description : undefined;
-      this.addChat(this.chatPending, { speaker: 'studio', text: [message.message, description].filter(Boolean).join(' ') });
+      this.addChat(chatRoom, { speaker: 'studio', text: [message.message, description].filter(Boolean).join(' ') });
       if (message.ok && edited?.draft && edited.status !== 'approved') {
         this.comparePublished = undefined;
         this.refreshPreview();
       }
-      this.chatPending = undefined;
     }
     this.status = message.action === 'save-draft' && message.ok
       ? 'Saved to your house. You can see the changes now; submit for review to share them with visitors.'
@@ -210,7 +219,7 @@ export class RoomStudio {
     this.ai = undefined;
     this.connectionPanel = 'chat';
     this.conversations.clear();
-    this.chatPending = undefined;
+    this.chatInput.clear();
     this.comparePublished = undefined;
     this.selectedSlot = 'front-left';
     this.clearPreview();
@@ -232,10 +241,8 @@ export class RoomStudio {
     if (!this.generating || generating) return;
     this.generating = undefined;
     this.status = 'Connection restored. Check your draft before starting another generation.';
-    if (this.chatPending) {
-      this.addChat(this.chatPending, { speaker: 'studio', text: this.status });
-      this.chatPending = undefined;
-    }
+    const chatRoom = this.chatInput.finish(false);
+    if (chatRoom) this.addChat(chatRoom, { speaker: 'studio', text: this.status });
     this.renderFeedback();
   }
 
@@ -389,10 +396,9 @@ export class RoomStudio {
         const prompt = string('prompt');
         if (!house || !this.ai || this.generating || !prompt) return;
         if (!this.post({ type: 'studio', action: 'generate', house, prompt, integration: this.ai })) return;
-        this.chatPending = house;
+        this.chatInput.sent(house, prompt);
         this.generating = 'generate';
         this.addChat(house, { speaker: 'resident', text: prompt });
-        form.reset();
         this.status = '';
         this.result = undefined;
         this.renderFeedback();
@@ -525,6 +531,9 @@ export class RoomStudio {
         ? 'Generating…' : button.dataset.generateSubmit!;
     }
     const house = this.workspace?.house;
+    const prompt = this.root.querySelector<HTMLTextAreaElement>('[data-studio-form="chat"] textarea');
+    const draft = this.chatInput.value(house);
+    if (prompt && prompt.value !== draft) prompt.value = draft;
     const disconnect = this.root.querySelector<HTMLButtonElement>('[data-studio-action="disconnect-ai"]');
     if (disconnect) disconnect.disabled = Boolean(this.generating);
     const log = this.root.querySelector<HTMLElement>('[data-studio-chat-log]');

@@ -17,7 +17,9 @@ npm run dev
 
 Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in or enter as a guest. Use **M** for the district map, **P** for the phone, **F2** for field of view, and **E** to use nearby places.
 
-The twelve resident houses come furnished. Walk in to see a kitchen, dining area, living room, bedroom and workspace. Press **E** at a bicycle stand to borrow a bike. Cars and bicycles use **arrow keys** or **WASD**; **Space** brakes and **G** dismounts once stopped.
+The twelve resident houses come furnished. Step onto a house’s entrance ring, choose **Occupy house**, then **Enter house**. Walk forward to see the kitchen, living room, bedroom and workspace. If you’ve already closed the panel, press **E** on the ring to open your front door.
+
+Press **E** at a bicycle stand to borrow a bike. Cars and bicycles use **↑** to accelerate, **↓** to slow down and reverse, and **← / →** to steer. **WASD** also works; **Space** brakes and **G** dismounts once stopped.
 
 ![The furnished living room, kitchen and bedroom, and a resident riding a bicycle](docs/media/homes-and-riding.jpg)
 

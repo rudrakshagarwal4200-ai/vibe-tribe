@@ -30,7 +30,7 @@ import {
 } from '../shared/catalog.ts';
 import { BUILDINGS, districtAt } from '../shared/map.ts';
 import { distance, eyes } from '../shared/movement.ts';
-import type { GameEvent, HouseRequestView, JobId, Player, Snapshot } from '../shared/types.ts';
+import type { Door, GameEvent, HouseRequestView, JobId, Player, Snapshot } from '../shared/types.ts';
 import type { VoiceStatus } from './voice.ts';
 import { guideHtml } from './guide.ts';
 
@@ -43,7 +43,7 @@ const snapshotMenus = new Set(['build', 'context', 'contracts', 'jobs', 'laws', 
 
 const money = (n: number) => `$${Math.floor(n).toLocaleString('en-US')}`;
 export interface AimTarget {
-  kind: 'door' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island' | 'bike';
+  kind: 'door' | 'entrance' | 'entity' | 'player' | 'mainframe' | 'npc' | 'media' | 'theater' | 'mission' | 'island' | 'bike';
   id: string;
   title: string;
   detail: string;
@@ -668,8 +668,7 @@ export class UI {
     }
     if (this.menu === 'house') {
       const door = state.doors.find((candidate) => candidate.id === this.houseId);
-      const occupant = (door?.ownerName ?? door?.owner ?? '') + ':' + (door?.coowners.join(',') ?? '');
-      if (this.houseOccupant !== occupant) this.renderHouse();
+      if (door && this.houseOccupant !== this.housePanelKey(door)) this.renderHouse();
     }
     if (this.menu === 'insights') this.updateInsights();
     this.drawMap();
@@ -1217,21 +1216,30 @@ export class UI {
       .join('');
   }
 
+  private housePanelKey(door: Door): string {
+    return JSON.stringify([door.owner, door.ownerName, this.player && canEnterHouse(this.player, door, this.state?.time)]);
+  }
+
   private renderHouse(): void {
     const door = this.state?.doors.find((candidate) => candidate.id === this.houseId);
     if (!door) return;
-    this.houseOccupant = (door.ownerName ?? door.owner ?? '') + ':' + door.coowners.join(',');
+    this.houseOccupant = this.housePanelKey(door);
     this.text('modal-title', 'Residence');
     const owner = door.owner === this.player?.id ? 'You' : (door.ownerName ?? 'A district resident');
     const status = door.owner ? 'Occupied' : 'Available to occupy';
-    const description = door.owner ? 'Occupied by ' + owner : 'Would you like to occupy this house?';
-    const visitorCanEnter = this.player && canEnterHouse(this.player, door);
-    const buttons = !door.owner
+    const visitorCanEnter = this.player && canEnterHouse(this.player, door, this.state?.time);
+    const description = door.owner === this.player?.id ? 'Your home. Step inside or arrange your furniture.'
+      : door.owner ? 'Occupied by ' + owner + (visitorCanEnter ? '. You have access.' : '.')
+      : 'Occupy this house to move in and decorate.';
+    let buttons = visitorCanEnter
+      ? '<button class="primary" data-action="house-enter" data-target="' + escape(door.id) + '">Enter house</button>'
+      : '';
+    buttons += !door.owner
       ? '<button class="primary" data-action="claim-house" data-target="' +
         escape(door.id) +
         '">Occupy house</button>'
       : door.owner === this.player?.id
-        ? '<button class="primary" data-menu="studio" data-room="' + escape(door.id) + '">Configure room</button>'
+        ? '<button data-menu="studio" data-room="' + escape(door.id) + '">Configure room</button>'
         : !visitorCanEnter
         ? '<button class="primary" data-action="house-request" data-target="' +
           escape(door.id) +
