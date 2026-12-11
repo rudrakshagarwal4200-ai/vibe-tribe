@@ -1,4 +1,4 @@
-import type { Block } from './types.ts';
+import type { Block, Vec3 } from './types.ts';
 import { BRAND_ROOMS, SHOWCASE } from './showcase.ts';
 export { BRAND_ROOMS, SHOWCASE } from './showcase.ts';
 export const ARENA = {
@@ -9,6 +9,10 @@ export const ARENA = {
   width: 16,
   depth: 15,
 } as const;
+export function atTournamentRing(position: Vec3): boolean {
+  return position.y <= 0.5 && atVenue(position, ARENA);
+}
+
 export const MEETUP = {
   id: 'meetup-commons',
   name: 'Meetup Commons',

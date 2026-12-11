@@ -28,7 +28,11 @@ test('a car, bicycle and scooter accelerate, steer both ways, brake and reverse 
     drive(['ArrowUp', 'ArrowRight'], 7);
     const right = vehicle.heading;
     assert.ok(right < 0, kind);
-    drive(['ArrowUp', 'ArrowLeft'], 7);
+    const rightLock = vehicle.steer!;
+    drive(['ArrowUp', 'ArrowLeft'], 1);
+    assert.ok(vehicle.steer! > rightLock && vehicle.heading < right, kind + ' unwinds before turning left');
+    drive(['ArrowUp', 'ArrowLeft'], 21);
+    assert.ok(vehicle.steer! > 0, kind);
     assert.ok(vehicle.heading > right, kind);
     drive(['Space'], 30);
     assert.equal(vehicle.speed, 0, kind);

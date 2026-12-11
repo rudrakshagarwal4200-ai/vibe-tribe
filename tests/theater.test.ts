@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Game } from '../server/game.ts';
 import { TheaterRoom } from '../server/theater.ts';
+import { AIRFIELDS } from '../shared/air-travel.ts';
+import { TICK_RATE } from '../shared/catalog.ts';
+import { ISLAND_STREETS } from '../shared/island-venues.ts';
+import { getStaticColliders, INITIAL_DOORS } from '../shared/map.ts';
+import { idleInput, movePlayer, overlaps, TRIBE_MOVEMENT } from '../shared/movement.ts';
+import { findLanding, SHUTTLE_CLEARANCE, SHUTTLE_STOPS } from '../shared/shuttle.ts';
+import { ISLAND_PATHS, worldDeckContains } from '../shared/sky-district.ts';
 import {
+  insideTheater,
   THEATER_MAX_SDP,
   THEATER_MAX_VIEWERS,
   THEATER_SITE,
@@ -10,6 +18,7 @@ import {
   type TheaterServerMessage,
   type TheaterSignal,
 } from '../shared/theater.ts';
+import type { Motion } from '../shared/types.ts';
 
 const offer = { kind: 'offer', sdp: 'v=0\r\ns=Theater\r\n' } satisfies TheaterSignal;
 const answer = { kind: 'answer', sdp: 'v=0\r\ns=Viewer\r\n' } satisfies TheaterSignal;
@@ -19,6 +28,55 @@ const ice = {
   sdpMid: '0',
   sdpMLineIndex: 0,
 } satisfies TheaterSignal;
+
+test('visitors walk from Watch Bridge and the Tournament shuttle gate through the cinema entrance', () => {
+  const boxes = getStaticColliders(INITIAL_DOORS);
+  const { gate, aircraft } = AIRFIELDS.find((field) => field.id === 'police')!;
+  const stop = SHUTTLE_STOPS.find((candidate) => candidate.id === 'island:police')!;
+  assert.equal(insideTheater(gate), false);
+  assert.deepEqual(findLanding(stop.anchor, boxes), gate);
+  const wings = 3.55;
+  assert.ok(Math.hypot(gate.x - aircraft.x, gate.z - aircraft.z) > SHUTTLE_CLEARANCE + wings);
+  assert.ok(worldDeckContains(aircraft.x, aircraft.z, wings));
+  assert.ok(!boxes.some((box) => overlaps(aircraft, box, 2, wings)));
+  assert.ok(![...ISLAND_STREETS, ...ISLAND_PATHS].some(([px, pz, w, d]) =>
+    Math.abs(aircraft.x - px) < w / 2 + wings && Math.abs(aircraft.z - pz) < d / 2 + wings));
+  const { x, z, depth } = THEATER_SITE;
+  const frontage = z + depth / 2 + 3.5;
+
+  function visitor(startX: number, startZ: number) {
+    const p: Motion = { x: startX, y: 0, z: startZ, vx: 0, vy: 0, vz: 0, grounded: true };
+    return {
+      p,
+      walk(tx: number, tz: number) {
+        const gap = () => Math.hypot(p.x - tx, p.z - tz);
+        const limit = Math.ceil((gap() / TRIBE_MOVEMENT.walk + 2) * TICK_RATE);
+        for (let i = 0; i < limit && gap() > 0.16; i++) {
+          const yaw = Math.atan2(p.x - tx, p.z - tz);
+          movePlayer(p, { ...idleInput(), forward: 1, yaw }, 1 / TICK_RATE, boxes, true);
+        }
+        assert.ok(gap() <= 0.16, `Walk to ${tx},${tz} stopped at ${p.x},${p.z}`);
+        assert.equal(p.y, 0);
+      },
+    };
+  }
+  const bridge = visitor(-132, 0);
+  bridge.walk(-169, 0);
+  bridge.walk(-188, 0);
+  bridge.walk(-191, 21);
+  bridge.walk(-192, frontage);
+  for (const guest of [bridge, visitor(gate.x, gate.z)]) {
+    guest.walk(x, frontage);
+    assert.equal(insideTheater(guest.p), false);
+    guest.walk(x, THEATER_SITE.screenZ + 2.7);
+    assert.equal(insideTheater(guest.p), true);
+    guest.walk(x, frontage);
+    assert.equal(insideTheater(guest.p), false);
+    guest.walk(-192, frontage);
+    guest.walk(-191, 21);
+    guest.walk(-188, 0);
+  }
+});
 
 test('theater admits one admin host and delivers only ordered room-scoped WebRTC signaling', () => {
   const nearby = new Set(['admin', 'viewer', 'other']);

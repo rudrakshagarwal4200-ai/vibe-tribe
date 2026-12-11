@@ -7,7 +7,7 @@ import {
   type ArenaInput,
   type ArenaMatch,
 } from '../shared/arena-clash/combat.js';
-import { ARENA, atVenue } from '../shared/island-venues.ts';
+import { ARENA, atTournamentRing } from '../shared/island-venues.ts';
 import { ARENA_STYLES, type TournamentCommand } from '../shared/tournament.ts';
 import type { Player } from '../shared/types.ts';
 import type { Game } from './game.ts';
@@ -121,7 +121,7 @@ export class Tournament {
   }
 
   private eligible(player: Player): boolean {
-    return !player.deadUntil && !player.vehicle && atVenue(player, ARENA) && player.y <= 0.5;
+    return !player.deadUntil && !player.vehicle && atTournamentRing(player);
   }
 
   private pose(player: Player, fighter: ArenaFighter) {

@@ -1,0 +1,22 @@
+# Vibe Tribe challenge coverage
+
+Compared with the supplied *Vibe Tribe – Challenge Brief (3)* on December 11, 2026. The four checks the judges name on pages 6 and 20 passed against a disposable local Worker. That evidence covers the app's endpoints and review workflow; it does not establish that a judge's own agent or AI provider completed the flow.
+
+## The four submission checks
+
+| Check | What the local evidence shows |
+| --- | --- |
+| MCP | A Streamable HTTP client used a key scoped to one room to read its template, save a private draft and queue it for review. This is the game's incoming MCP server. |
+| API key | The same room key authorized REST reads and draft saves. An anonymous request was refused. Replacing a draft invalidated the earlier approval; revoking the key cut off access. |
+| PDF download | The keyed endpoint returned the [one-page art sheet](../public/vibe-tribe-room-template.pdf) as a PDF attachment. It describes four placement spots, lighting and export rules. The MCP/REST template also supplies the selected room's actual 3D dimensions and a larger furniture catalog. |
+| Transparent PNG | The upload accepted artwork with transparency, rejected opaque artwork and kept the image private until approval. It accepts non-interlaced 8-bit RGBA up to 512 × 512 and 160,000 bytes, with some visible content. Approval displays the artwork on the room card and public profile; it does not turn the PNG into a building on the map. |
+
+See [the Worker acceptance checks](../tests/vibe-studio.test.ts), [PNG validation](../server/studio-image.ts) and [walkthrough routes 05–06](DISTRICT-WALKTHROUGH-QA.md). The download and upload authorize the room key directly; neither requires proof of an earlier conversation with an external agent.
+
+## What a resident or visitor can do
+
+- **Design and review (pp. 6–9).** Owners can furnish a room manually, preview a private design in 3D and submit it. The admin can approve that exact revision or return it with a note; visitors keep seeing the last approval. In-game AI chat supports OpenAI, Gemini and a configured outbound MCP service. The saved checks used simulated provider replies and browser form fixtures. They establish how a response becomes a draft, not the quality or availability of a live model. [Studio guide](VIBE-TRIBE.md#connect-an-ai-to-room-studio) · [Provider checks](../tests/studio-chat.test.ts).
+- **Room growth and brands (pp. 2–5, 7, 10–13).** Residents claim one of 12 existing mainland houses. All ten named demo businesses occupy separate, prebuilt pavilions on the upper island; Tommy's channel and DollarVibeClub have distinct destinations. Approval changes an existing interior. There is no empty starting canvas, uniform tile footprint or placement of a new lot on an approved neighbor's free edge. [House map](../shared/map.ts) · [Pavilion dimensions and positions](../shared/showcase.ts).
+- **Public portfolios and navigation (pp. 13–18, 20).** The mainframe links to a shareable, anonymous `/profile.html?room=<id>` with the title, owner, description, labeled furnishings, optional artwork and project link. Its URL survives edits. It opens as a separate page; the link back opens the game without centering that room. The brief's contact, featured work and business metrics have no dedicated fields. The atlas supports drag, keyboard pan and zoom controls; it selects a location rather than entering it. There is no map pinch gesture or tested phone journey from a shared link back to the same tile. [Profile page](../profile.html) · [Profile fields](../client/room-profile.ts) · [Atlas controls](../client/atlas.ts).
+- **Voting (p. 16).** An approved in-room terminal can run a two-choice visitor poll and change a resident's previous answer. Public profiles have no upvote/downvote, net score or tower that gains a tile at ten net votes. [Terminal behavior](../server/vibe-studio.ts) · [Public profile](../client/room-profile.ts).
+- **Accounts and access (p. 20).** A guest can claim a free house; its reconnect credential stays in that browser. Registering a username and password can attach the guest's belongings and let the resident sign in from another browser on the same server. Admin review requires the configured permanent admin account. The local acceptance run used disposable owner, visitor and admin identities; it did not validate or provision judge accounts. [Account persistence checks](../tests/accounts.test.ts) · [Studio permissions](../server/vibe-studio.ts).

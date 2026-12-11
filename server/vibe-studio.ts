@@ -237,7 +237,7 @@ export class VibeStudio {
     if (!project || !proposal) return;
     return {
       house, houseName: project.name, ownerName: 'Brand Showcase',
-      revision: 'showcase-starter-1', proposal: { ...proposal, projectUrl: project.url }, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
+      revision: 'showcase-starter-2', proposal: { ...proposal, projectUrl: project.url }, profileUrl: `/profile.html?room=${encodeURIComponent(house)}`,
     };
   }
 
@@ -546,7 +546,7 @@ export class VibeStudio {
 
   private market(player: Player, msg: StudioClientMessage): string {
     const resident = player.id;
-    const shuttleOwners = new Set<string>();
+    const economyRecipients = new Set<string>();
     let result = 'Market updated.';
     this.transact(() => {
       switch (msg.action) {
@@ -557,6 +557,7 @@ export class VibeStudio {
           if (stock.parts[msg.part] + msg.quantity > PART_CAP)
             throw new StudioError('This part bin is full.');
           this.balance(resident, -STUDIO_PARTS[msg.part].price * msg.quantity);
+          economyRecipients.add(resident);
           stock.parts[msg.part] += msg.quantity;
           result = 'Parts added to your inventory.';
           break;
@@ -567,6 +568,7 @@ export class VibeStudio {
           const workshop = (stock.workshop ??= emptyWorkshop());
           if (workshop.guides.includes(msg.part)) throw new StudioError('You already own this guidebook.');
           this.balance(resident, -STUDIO_CRAFT_PARTS[msg.part].guidePrice);
+          economyRecipients.add(resident);
           workshop.guides.push(msg.part);
           result = 'Guidebook added to your workshop.';
           break;
@@ -578,6 +580,7 @@ export class VibeStudio {
           if (workshop.material + msg.quantity > MATERIAL_CAP)
             throw new StudioError('Your materials bin is full.');
           this.balance(resident, -STUDIO_MATERIAL_PRICE * msg.quantity);
+          economyRecipients.add(resident);
           workshop.material += msg.quantity;
           result = 'Material added to your workshop.';
           break;
@@ -626,7 +629,7 @@ export class VibeStudio {
               throw new StudioError('Cancel any listings for these components before assembly.');
             workshop.components = workshop.components.filter((part) => !components.includes(part));
             stock.cars.push({ id: crypto.randomUUID(), name: msg.name.trim(), category, components });
-            if (category === 'shuttle') shuttleOwners.add(resident);
+            if (category === 'shuttle') economyRecipients.add(resident);
           } else {
             if (category !== 'car') throw new StudioError('Select crafted parts for this vehicle.');
             if (parts.some((part) => stock.parts[part] <= this.reservedParts(resident, part)))
@@ -690,11 +693,9 @@ export class VibeStudio {
             result = 'Listing removed.';
           } else {
             if (listing.seller === resident) throw new StudioError('Choose another resident’s listing.');
-            if (listing.kind === 'car' && this.vehicleCategory(listing.seller, listing.car) === 'shuttle') {
-              shuttleOwners.add(resident);
-              shuttleOwners.add(listing.seller);
-            }
             this.buy(resident, listing);
+            economyRecipients.add(resident);
+            economyRecipients.add(listing.seller);
             result =
               listing.kind === 'rental'
                 ? 'Rental paid. You can enter the property until the term ends.'
@@ -706,7 +707,9 @@ export class VibeStudio {
       }
     });
     this.syncRentals();
-    for (const owner of shuttleOwners) this.game.economy.send(owner);
+    for (const recipient of economyRecipients) {
+      if (this.game.players.has(recipient)) this.game.economy.send(recipient);
+    }
     this.update(
       ['buy-parts', 'buy-guide', 'buy-material', 'craft-part', 'craft-car'].includes(msg.action)
         ? resident

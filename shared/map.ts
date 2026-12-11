@@ -1,12 +1,31 @@
+import { BILLBOARD_BLOCKS } from './billboards.ts';
 import type { Block, Box, Door, Player, Vec3 } from './types.ts';
+import { PLAYER_RADIUS } from './catalog.ts';
 import { bridgeAt, BRIDGE_RAILS, deckAt, TOWN_WASTE } from './sky-district.ts';
 import { GAS_BLOCKS } from './roadside.ts';
+import { EXPEDITION_CONSOLE_DESK } from './expedition.ts';
 
 export const MAP_NAME = 'Union District';
 export const MAP_BOUND = 120;
 export const FLOOR_HEIGHT = 3.4;
 export const LOOP_ROAD_WIDTH = 12;
 export const FOUNTAIN = { x: 0, z: 9, radius: 4.15, floor: 0.14, water: 0.165 };
+export const UNION_SQUARE_PLANTERS = [-10, 10].map((x) => {
+  // Keep the east and west house entrances south of the planted area.
+  const z = 5;
+  return {
+    x, z, w: 2.3, h: 0.64, d: 7,
+    treeZ: [z - 2, z + 2],
+    benchX: x - Math.sign(x) * 2.4,
+    benchZ: z - 0.7,
+  };
+});
+export const DISTRICT_PARKED_CARS = [
+  { x: -10, z: -20, color: '#407e76', yaw: 0 },
+  { x: 11.5, z: 42.5, color: '#ad734f', yaw: Math.PI },
+  { x: 8.5, z: -29, color: '#58749e', yaw: Math.PI / 2 },
+] as const;
+export const DISTRICT_TREE_LAMP = { offsetX: 1.5, height: 2.88, topRadius: 0.06, baseRadius: 0.098 } as const;
 export const DISTRICT_TREES: readonly [number, number][] = [
   [-56, -51],
   [56, -51],
@@ -339,12 +358,20 @@ export function houseContains(id: string, position: Vec3): boolean {
 
 // An open door stays solid for an uninvited visitor approaching from outside.
 export function houseEntryBarriers(player: Player, position: Vec3, doors: Door[], now = Date.now()): Box[] {
-  return doors
-    .filter(
-      (door) =>
-        door.open && houseFor(door.id) && !canEnterHouse(player, door, now) && !houseContains(door.id, position),
-    )
-    .map(doorBox);
+  const barriers: Box[] = [];
+  for (const door of doors) {
+    if (!door.open || !houseFor(door.id) || canEnterHouse(player, door, now) || houseContains(door.id, position))
+      continue;
+    const box = doorBox(door);
+    const axis = box.w < box.d ? 'x' : 'z';
+    const sign = Math.sign(axis === 'x' ? Math.sin(door.rotation) : Math.cos(door.rotation));
+    const outside = (position[axis] - box[axis]) * sign;
+    const clearance = (axis === 'x' ? box.w : box.d) / 2 + PLAYER_RADIUS;
+    // Once outside, finish clearing the door without letting the resident turn back inside.
+    if (outside > 0 && outside < clearance) box[axis] -= (clearance - outside) * sign;
+    barriers.push(box);
+  }
+  return barriers;
 }
 
 export function localBox(
@@ -638,10 +665,11 @@ INITIAL_DOORS.push({ ...LEGACY_CELL_DOOR, x: cell.x, z: cell.z, rotation: prison
 BLOCKS.push(
   { x: 0, y: 16, z: -83, w: 8, h: 32, d: 8, material: 'collision' },
   { x: FOUNTAIN.x, y: 1.32, z: FOUNTAIN.z, w: 1.1, h: 2.64, d: 1.1, material: 'collision' },
-  { x: -10, y: 0.32, z: 9, w: 2.3, h: 0.64, d: 7, material: 'planter' },
-  { x: 10, y: 0.32, z: 9, w: 2.3, h: 0.64, d: 7, material: 'planter' },
   ...BRIDGE_RAILS,
 );
+// Residents step onto these low curbs; road vehicles can roll across them.
+for (const x of [-13.7, 13.7])
+  BLOCKS.push({ x, y: 0.05, z: 8, w: 0.25, h: 0.1, d: 25, material: 'concrete' });
 // The covered waste bin on the walkable side of the south wall.
 const theater = THEATER_SITE;
 BLOCKS.push({ x: theater.x, y: 2.7, z: theater.z - theater.depth / 2, w: theater.width, h: 5.4, d: 0.35, material: 'collision' });
@@ -673,27 +701,37 @@ for (let strip = -5; strip <= 5; strip++) {
       material: 'collision',
     });
 }
-for (const [x, z] of DISTRICT_TREES)
+const { offsetX: lampOffset, height: lampHeight, baseRadius: lampRadius } = DISTRICT_TREE_LAMP;
+for (const [x, z] of DISTRICT_TREES) {
   BLOCKS.push({ x, y: 1, z, w: 0.44, h: 2, d: 0.44, material: 'collision' });
-
-// Collision-only detail is rendered as furniture, benches and vehicles by the client.
-for (const [x, z, side] of [
-  [-10, -20, false],
-  [11.5, 38, false],
-  [8.5, -29, true],
-] as const)
-  BLOCKS.push({ x, y: 0.7, z, w: side ? 4.2 : 1.7, h: 1.4, d: side ? 1.7 : 4.2, material: 'collision' });
-for (const x of [-10, 10]) {
   BLOCKS.push({
-    x: x < 0 ? x + 1.8 : x - 1.8,
-    y: 0.51,
-    z: 8.3,
-    w: 2.1,
-    h: 1.02,
-    d: 0.65,
+    x: x + lampOffset,
+    y: lampHeight / 2,
+    z,
+    w: lampRadius * 2,
+    h: lampHeight,
+    d: lampRadius * 2,
     material: 'collision',
   });
-  for (const z of [7, 11]) BLOCKS.push({ x, y: 2.1, z, w: 0.3, h: 3.6, d: 0.3, material: 'collision' });
+}
+
+// The client builds these meshes from the same prop positions.
+for (const { x, z, yaw } of DISTRICT_PARKED_CARS) {
+  const side = Math.abs(Math.sin(yaw)) > 0.5;
+  BLOCKS.push({ x, y: 0.7, z, w: side ? 4.2 : 1.7, h: 1.4, d: side ? 1.7 : 4.2, material: 'collision' });
+}
+for (const { x, z, w, h, d, treeZ, benchX, benchZ } of UNION_SQUARE_PLANTERS) {
+  BLOCKS.push({ x, y: h / 2, z, w, h, d, material: 'planter' });
+  BLOCKS.push({
+    x: benchX,
+    y: 0.57,
+    z: benchZ + 0.025,
+    w: 2.1,
+    h: 1.14,
+    d: 0.77,
+    material: 'collision',
+  });
+  for (const tree of treeZ) BLOCKS.push({ x, y: 2.1, z: tree, w: 0.3, h: 3.6, d: 0.3, material: 'collision' });
 }
 for (const b of BUILDINGS) {
   const first = BLOCKS.length;
@@ -708,10 +746,13 @@ for (const b of BUILDINGS) {
 }
 
 export const VIBE_BLOCKS = [
+  ...BILLBOARD_BLOCKS,
   ...BLOCKS.filter((block) => !legacyHouseBlocks.has(block)),
+  { ...EXPEDITION_CONSOLE_DESK, material: 'collision' as const },
   ...houseShells,
   ...SHOWCASE_FLOORS,
   ...[...BRAND_ROOMS, ...BAZAAR_SHOPS].flatMap(venueBox),
+  ...BRAND_ROOMS.flatMap(pavilionRoofBlocks),
   ...GAS_BLOCKS,
 ];
 export const VIBE_ROOMS = ROOMS.filter(({ building }) => !houseFor(building));
@@ -747,7 +788,7 @@ export function insideBuilding(position: Vec3): boolean {
 export function districtAt(x: number, z: number, y = 0): string {
   const venue = ISLAND_VENUES.find((place) => atVenue({ x, y, z }, place));
   if (venue) return venue.name;
-  if (onShowcase(x, y, z)) return SHOWCASE_ISLAND.name;
+  if (onShowcaseLevel(x, y, z)) return SHOWCASE_ISLAND.name;
   const room = VIBE_ROOMS.find(
     ({ box }) =>
       Math.abs(x - box.x) < box.w / 2 &&
@@ -782,4 +823,5 @@ export function districtAt(x: number, z: number, y = 0): string {
 }
 import { THEATER_SITE } from './theater.ts';
 import { BRAND_ROOMS, BAZAAR_SHOPS, ISLAND_VENUES, atVenue, venueBox } from './island-venues.ts';
-import { onShowcase, SHOWCASE_FLOORS, SHOWCASE_ISLAND } from './showcase.ts';
+import { onShowcaseLevel, SHOWCASE_FLOORS, SHOWCASE_ISLAND } from './showcase.ts';
+import { pavilionRoofBlocks } from './showcase-architecture.ts';

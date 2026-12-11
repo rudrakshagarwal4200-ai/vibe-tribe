@@ -418,6 +418,7 @@ export class World extends DurableObject<WorldEnv> {
             }
             this.game.economy.send(session.id);
             this.game.sendQuestJournal(session.id);
+            this.game.sendBillboards(session.id);
           }
           this.send(ws, {
             type: 'notice',

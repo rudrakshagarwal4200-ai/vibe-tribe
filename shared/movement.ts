@@ -25,11 +25,17 @@ export function overlaps(p: Vec3, b: Box, height: number, radius = PLAYER_RADIUS
   );
 }
 export const TRIBE_MOVEMENT = { walk: 4.35, sprint: 7.1, indoorSprint: 5.2, acceleration: 19, braking: 24 };
+const CROUCH_HEIGHT = 1.15;
 
-export function movePlayer(p: Motion, input: Input, dt: number, colliders: Box[], skyDistrict = false): void {
-  const height = input.crouch ? 1.15 : PLAYER_HEIGHT;
+/** Advance the movement and return whether the resident is crouched after applying clearance. */
+export function movePlayer(p: Motion, input: Input, dt: number, colliders: Box[], skyDistrict = false): boolean {
+  const near = colliders.filter(
+    (b) => Math.abs(b.x - p.x) < b.w / 2 + 2 && Math.abs(b.z - p.z) < b.d / 2 + 2,
+  );
+  const crouch = input.crouch || near.some((b) => overlaps(p, b, PLAYER_HEIGHT) && !overlaps(p, b, CROUCH_HEIGHT));
+  const height = crouch ? CROUCH_HEIGHT : PLAYER_HEIGHT;
   const accelerate = p.vx !== undefined && p.vz !== undefined;
-  const speed = input.crouch
+  const speed = crouch
     ? 2.15
     : !accelerate
       ? input.sprint
@@ -67,9 +73,6 @@ export function movePlayer(p: Motion, input: Input, dt: number, colliders: Box[]
     p.grounded = false;
   }
   p.vy = Math.max(-30, p.vy - 15.5 * dt);
-  const near = colliders.filter(
-    (b) => Math.abs(b.x - p.x) < b.w / 2 + 2 && Math.abs(b.z - p.z) < b.d / 2 + 2,
-  );
   const onUpperDeck = skyDistrict && onShowcase(p.x, p.y, p.z);
   for (const [axis, delta] of [
     ['x', dx],
@@ -127,6 +130,7 @@ export function movePlayer(p: Motion, input: Input, dt: number, colliders: Box[]
     p.vy = 0;
     p.grounded = true;
   }
+  return crouch;
 }
 export function direction(yaw: number, pitch: number): Vec3 {
   return { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) };

@@ -90,7 +90,7 @@ export class Theater {
     });
     this.retry = this.button('Reconnect viewer', () => {
       this.failure = '';
-      this.send('leave');
+      if (this.watching) this.send('leave');
       this.send('watch');
       this.render();
     });
@@ -148,7 +148,7 @@ export class Theater {
 
   close(): void {
     if (!this.isOpen) return;
-    if (document.fullscreenElement === this.viewport) void document.exitFullscreen().catch(() => {});
+    this.leaveFullscreen();
     this.video.muted = true;
     this.panel.hidden = true;
     this.options.onControls?.(false);
@@ -419,7 +419,10 @@ export class Theater {
     this.video.muted = true;
     this.video.srcObject = stream ?? null;
     if (stream) void this.video.play().catch(() => {});
-    else this.video.pause();
+    else {
+      this.video.pause();
+      this.leaveFullscreen();
+    }
     this.updateScreen();
     this.render();
   }
@@ -429,6 +432,10 @@ export class Theater {
       this.screen.material =
         this.stream && this.video.readyState >= 2 ? this.displayMaterial : this.idleMaterial;
     }
+  }
+
+  private leaveFullscreen(): void {
+    if (document.fullscreenElement === this.viewport) void document.exitFullscreen().catch(() => {});
   }
 
   private send(action: 'watch' | 'leave' | 'start' | 'stop'): void {
@@ -448,7 +455,8 @@ export class Theater {
     this.fullscreen.hidden = !video || !this.viewport.requestFullscreen;
     this.audio.hidden = this.hosting || !this.stream?.getAudioTracks().length;
     this.audio.textContent = this.video.muted ? 'Unmute' : 'Mute';
-    this.retry.hidden = this.hosting || !this.failure || !this.session;
+    // A full room has no session for this viewer. Let them try again when a seat opens.
+    this.retry.hidden = this.hosting || !this.failure || (!this.session && this.watching);
     this.status.textContent =
       this.failure ||
       (this.pending

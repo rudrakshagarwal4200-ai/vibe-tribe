@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { Game } from '../server/game.ts';
 import { parseWorld, serializeWorld } from '../server/persistence.ts';
 import { talkToTownNpc } from '../server/town-quests.ts';
-import { BLOCKS } from '../shared/map.ts';
+import { getStaticColliders, INITIAL_DOORS } from '../shared/map.ts';
 import { overlaps } from '../shared/movement.ts';
 import { TOWN_NPCS, townNpcFor, townNpcPose } from '../shared/town-life.ts';
-import { deckAt, ISLANDS } from '../shared/sky-district.ts';
+import { deckAt, ISLANDS, worldDeckContains } from '../shared/sky-district.ts';
 import type { Player } from '../shared/types.ts';
 
 const EPOCH = 1_796_461_200_000;
@@ -33,6 +33,8 @@ function inFrontOf(id: string) {
 }
 
 test('deterministic NPC patrols stay clear of static geometry through a full route', () => {
+  const colliders = getStaticColliders(INITIAL_DOORS);
+  const radius = 0.28;
   for (const npc of TOWN_NPCS) {
     const first = townNpcPose(npc, EPOCH);
     assert.deepEqual(townNpcPose(npc, EPOCH), first);
@@ -41,11 +43,20 @@ test('deterministic NPC patrols stay clear of static geometry through a full rou
       continue;
     }
     assert.notDeepEqual(townNpcPose(npc, EPOCH + 1000), first);
+    const points = npc.patrol.legs.map(({ from }) => from);
+    const xs = points.map(({ x }) => x);
+    const zs = points.map(({ z }) => z);
+    const minX = Math.min(...xs) - radius, maxX = Math.max(...xs) + radius;
+    const minZ = Math.min(...zs) - radius, maxZ = Math.max(...zs) + radius;
+    const nearby = colliders.filter(({ x, z, w, d }) =>
+      x + w / 2 > minX && x - w / 2 < maxX && z + d / 2 > minZ && z - d / 2 < maxZ,
+    );
     const cycle = (npc.patrol.length / npc.patrol.speed) * 1000;
     for (let elapsed = 0; elapsed <= cycle; elapsed += 80) {
       const pose = townNpcPose(npc, EPOCH + elapsed);
-      const blocker = BLOCKS.find((box) => overlaps(pose, box, 1.8, 0.28));
+      const blocker = nearby.find((box) => overlaps(pose, box, 1.8, radius));
       assert.equal(blocker, undefined, `${npc.name} crosses map geometry at ${pose.x}, ${pose.z}`);
+      assert.ok(worldDeckContains(pose.x, pose.z, radius), `${npc.name} leaves the deck at ${pose.x}, ${pose.z}`);
     }
   }
 });
@@ -53,10 +64,11 @@ test('deterministic NPC patrols stay clear of static geometry through a full rou
 test('town conversation requires server proximity, same floor and a clear view', () => {
   const position = inFrontOf('mayor');
   const player = { ...position, crouch: false, deadUntil: 0, arrestedUntil: 0 };
-  assert.ok(talkToTownNpc('mayor', undefined, { player, time: EPOCH, colliders: BLOCKS })?.progress);
+  const colliders = getStaticColliders(INITIAL_DOORS);
+  assert.ok(talkToTownNpc('mayor', undefined, { player, time: EPOCH, colliders })?.progress);
   for (const change of [{ x: player.x + 8 }, { y: player.y + 3.4 }, { deadUntil: EPOCH + 500 }]) {
     assert.equal(
-      talkToTownNpc('mayor', undefined, { player: { ...player, ...change }, time: EPOCH, colliders: BLOCKS }),
+      talkToTownNpc('mayor', undefined, { player: { ...player, ...change }, time: EPOCH, colliders }),
       null,
     );
   }
@@ -70,7 +82,7 @@ test('town conversation requires server proximity, same floor and a clear view',
     d: 0.2,
   };
   assert.equal(
-    talkToTownNpc('mayor', undefined, { player, time: EPOCH, colliders: [...BLOCKS, barrier] }),
+    talkToTownNpc('mayor', undefined, { player, time: EPOCH, colliders: [...colliders, barrier] }),
     null,
   );
 });

@@ -10,6 +10,8 @@
   },
   "scripts": {
     "dev": "node --import tsx scripts/dev.ts",
+    "prepreview:district": "npm run build",
+    "preview:district": "node --import tsx scripts/preview-district.ts",
     "build": "vite build",
     "start": "wrangler dev",
     "start:breeze": "node scripts/breeze-start.mjs",

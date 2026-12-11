@@ -14,8 +14,8 @@ const parking: Record<WorldDeck['id'], Pick<Airfield, 'gate' | 'aircraft' | 'hea
   mainland: { gate: { x: -104, y: 0, z: 22 }, aircraft: { x: -112, y: 0, z: 22 }, heading: Math.PI },
   airport: { gate: { x: -39, y: 0, z: -220 }, aircraft: { x: -39, y: 0, z: -225 }, heading: Math.PI / 2 },
   garden: { gate: { x: 223, y: 0, z: -24 }, aircraft: { x: 228, y: 0, z: -24 }, heading: 0 },
-  police: { gate: { x: -222, y: 0, z: 19 }, aircraft: { x: -227, y: 0, z: 19 }, heading: Math.PI },
-  prison: { gate: { x: 22, y: 0, z: 226 }, aircraft: { x: 22, y: 0, z: 231 }, heading: -Math.PI / 2 },
+  police: { gate: { x: -220, y: 0, z: 33 }, aircraft: { x: -231, y: 0, z: 19 }, heading: Math.PI },
+  prison: { gate: { x: 8, y: 0, z: 200 }, aircraft: { x: 13, y: 0, z: 207 }, heading: -Math.PI / 2 },
 };
 
 export const AIRFIELDS: readonly Airfield[] = WORLD_DECKS.map(({ id, name, x, z }) => ({

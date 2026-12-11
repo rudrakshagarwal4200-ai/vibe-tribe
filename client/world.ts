@@ -1,3 +1,5 @@
+import { CoastalBillboards } from './billboard-scene.ts';
+import { addCoastalWorld, applyCoastalMaterials, type CoastalWater } from './coastal-world.ts';
 import * as THREE from 'three';
 import { PatrolDrones, addParkedCar, addTownWasteBin } from './district-props.ts';
 import { addHouseExterior, addHouseMaterials, grassTexture } from './exteriors.ts';
@@ -9,16 +11,20 @@ import { addSkyDistrict, DECK_SEGMENTS, turfTile } from './sky-district.ts';
 import { addIslandVenues } from './island-venues.ts';
 import { addRoadsideScenery } from './roadside-scene.ts';
 import { DistrictEvents } from './district-events.ts';
+import { DistrictLamps, districtLampStrength } from './district-lamps.ts';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   VIBE_BLOCKS,
   BUILDINGS,
+  DISTRICT_PARKED_CARS,
+  DISTRICT_TREE_LAMP,
   DISTRICT_TREES,
   FLOOR_HEIGHT,
   FOUNTAIN,
   HOUSES,
   LOOP_ROAD_WIDTH,
+  UNION_SQUARE_PLANTERS,
   VIBE_MAINFRAMES,
   VIBE_ROOMS,
   buildingDisplayName,
@@ -28,6 +34,9 @@ import {
 } from '../shared/map.ts';
 import { MAINLAND, TOWN_WASTE } from '../shared/sky-district.ts';
 import type { Door, Vec3 } from '../shared/types.ts';
+import { cloudLattice, DistrictDiffuse } from './district-shading.ts';
+import { DistrictDoors } from './district-doors.ts';
+import { DistrictSigns, paintLabel } from './district-signs.ts';
 
 let seed = 731;
 const rand = () => {
@@ -55,12 +64,12 @@ const daylightStops = [
     ambient: 1.72, sun: 2.05, glow: 0.22,
   },
   {
-    sky: new THREE.Color('#4d91d6'), horizon: new THREE.Color('#c2e6ed'), cloud: new THREE.Color('#f3f7ed'),
+    sky: new THREE.Color('#388ccc'), horizon: new THREE.Color('#b9e8e1'), cloud: new THREE.Color('#f3f7ed'),
     hemisphere: new THREE.Color('#e4f3ff'), ground: new THREE.Color('#aaa37e'), light: new THREE.Color('#fff2cf'),
     ambient: 2.28, sun: 2.65, glow: 0.14,
   },
   {
-    sky: new THREE.Color('#665682'), horizon: new THREE.Color('#ef9a76'), cloud: new THREE.Color('#c99aab'),
+    sky: new THREE.Color('#725ab0'), horizon: new THREE.Color('#ffaf88'), cloud: new THREE.Color('#c99aab'),
     hemisphere: new THREE.Color('#c4c8ed'), ground: new THREE.Color('#a97763'), light: new THREE.Color('#ffad82'),
     ambient: 1.66, sun: 1.88, glow: 0.27,
   },
@@ -86,18 +95,7 @@ export function labelTexture(
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = foreground;
-  ctx.globalAlpha = 0.35;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(12, 12, width - 24, height - 24);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = foreground;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = font;
-  ctx.fillText(text, width / 2, height / 2 + 3, width - 58);
+  paintLabel(ctx, text, background, foreground, width, height, font);
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -392,12 +390,80 @@ function barkTexture(): THREE.CanvasTexture {
   texture.anisotropy = 8;
   return texture;
 }
+function surfaceMaterial(options: THREE.MeshStandardMaterialParameters, allowDiffuse = true) {
+  const material = new THREE.MeshStandardMaterial(options);
+  if (allowDiffuse) material.userData.cityMatte = true;
+  return material;
+}
+
+function canUseDiffuse(mat: THREE.Material): mat is THREE.MeshStandardMaterial {
+  return mat instanceof THREE.MeshStandardMaterial && mat.type === 'MeshStandardMaterial' &&
+    mat.userData.cityMatte === true && mat.roughness >= 0.85 && mat.metalness === 0 &&
+    !mat.transparent && mat.opacity === 1 && !mat.alphaTest && !mat.alphaMap &&
+    !mat.emissive.getHex() && !mat.emissiveMap && !mat.normalMap && !mat.bumpMap &&
+    !mat.displacementMap && !mat.roughnessMap && !mat.metalnessMap && !mat.envMap &&
+    !mat.lightMap && !mat.aoMap && mat.onBeforeCompile === THREE.Material.prototype.onBeforeCompile;
+}
+
+interface MatteBatch {
+  full: THREE.MeshStandardMaterial;
+  diffuse?: THREE.MeshLambertMaterial;
+  meshes: THREE.Mesh[];
+}
+
+function applyMatteQuality(batch: MatteBatch, high: boolean) {
+  const full = batch.full;
+  if (!high && !batch.diffuse) {
+    const low = new THREE.MeshLambertMaterial({
+      color: full.color, map: full.map, flatShading: full.flatShading, fog: full.fog,
+    });
+    // Preserve common draw state, including vertex colors, sidedness, depth and tone mapping.
+    THREE.Material.prototype.copy.call(low, full);
+    batch.diffuse = low;
+  }
+  for (const mesh of batch.meshes) mesh.material = high ? full : batch.diffuse!;
+}
+
+function staticGeometryChunks(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry[][] {
+  const triangles = (g: THREE.BufferGeometry) => (g.index?.count ?? g.getAttribute('position').count) / 3;
+  if (geometries.length < 2 || geometries.reduce((sum, g) => sum + triangles(g), 0) < 8_000)
+    return [geometries];
+
+  // Keep small batches in one draw. For heavy materials, separate dense areas so a
+  // camera on one street or deck need not submit distant buildings and trees.
+  const cells = new Map<string, { pieces: THREE.BufferGeometry[]; triangles: number }>();
+  const center = new THREE.Vector3();
+  for (const geometry of geometries) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    geometry.boundingBox!.getCenter(center);
+    const key = [Math.round(center.x / 96), Math.round(center.y / 64), Math.round(center.z / 96)].join(',');
+    let cell = cells.get(key);
+    if (!cell) {
+      cell = { pieces: [], triangles: 0 };
+      cells.set(key, cell);
+    }
+    cell.pieces.push(geometry);
+    cell.triangles += triangles(geometry);
+  }
+  // A scattered handful of props does not warrant an extra draw in each cell.
+  const chunks: THREE.BufferGeometry[][] = [], remainder: THREE.BufferGeometry[] = [];
+  for (const cell of cells.values()) {
+    if (cell.triangles >= 2_000) chunks.push(cell.pieces);
+    else for (const piece of cell.pieces) remainder.push(piece);
+  }
+  if (remainder.length) chunks.push(remainder);
+  return chunks;
+}
+
 export class City {
   readonly homes: ResidentHomeScene;
   scene: THREE.Scene;
   materials = new Map<string, THREE.MeshStandardMaterial>();
   batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  doors = new Map<string, { pivot: THREE.Group; label: THREE.Mesh; textureKey: string; angle: number }>();
+  private painted?: THREE.MeshStandardMaterial;
+  private readonly daylightSurfaces = new DistrictDiffuse();
+  private readonly districtSigns = new DistrictSigns();
+  private readonly districtDoors: DistrictDoors;
   water!: THREE.Mesh;
   fountainDrops!: THREE.Points;
   fountainRipples!: THREE.InstancedMesh;
@@ -409,15 +475,19 @@ export class City {
   private lampStrength = 0.14;
   private skyMaterial!: THREE.ShaderMaterial;
   private skyDome!: THREE.Mesh;
+  readonly billboards: CoastalBillboards;
+  private readonly coastalWater: CoastalWater;
   private readonly lowClouds: THREE.SpriteMaterial;
   private highDetail = true;
+  private vertexLighting = false;
+  private matteBatches?: MatteBatch[];
   private readonly beacons: HouseBeacons;
   readonly events: DistrictEvents;
-  private readonly districtLights: THREE.PointLight[] = [];
-  private readonly lampPositions: THREE.Vector3[] = [];
+  readonly lamps: DistrictLamps;
   private interiorLights: THREE.SpotLight[] = [];
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     this.scene = scene;
+    this.lamps = new DistrictLamps(scene);
     this.homes = new ResidentHomeScene(scene);
     const environment = new RoomEnvironment();
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -426,7 +496,7 @@ export class City {
     environment.dispose();
     pmrem.dispose();
     scene.background = new THREE.Color('#acb8b5');
-    scene.fog = new THREE.FogExp2('#acb8b5', 0.006);
+    scene.fog = new THREE.FogExp2('#acb8b5', 0.0036);
     this.hemisphere = new THREE.HemisphereLight('#e0ecff', '#a79570', 2.55);
     scene.add(this.hemisphere);
     this.sun = new THREE.DirectionalLight('#ffe1b0', 3.15);
@@ -440,12 +510,12 @@ export class City {
     for (const [key, color] of Object.entries(palette))
       this.materials.set(
         key,
-        new THREE.MeshStandardMaterial({
+        surfaceMaterial({
           color: '#ffffff',
           map: key === 'glass' ? windowTexture() : surfaceTexture(key, color),
           roughness: key === 'metal' || key === 'glass' ? 0.55 : 0.93,
           metalness: key === 'metal' ? 0.4 : 0,
-        }),
+        }, key !== 'metal' && key !== 'glass'),
       );
     this.materials.get('glass')!.color.set('#ffffff');
     this.materials.get('glass')!.emissive.set('#597881');
@@ -477,13 +547,13 @@ export class City {
           polygonOffsetUnits: -1,
         }),
       );
-    this.materials.set('soil', new THREE.MeshStandardMaterial({ map: soilTexture(), roughness: 1 }));
-    this.materials.set('grass-field', new THREE.MeshStandardMaterial({
+    this.materials.set('soil', surfaceMaterial({ map: soilTexture(), roughness: 1 }));
+    this.materials.set('grass-field', surfaceMaterial({
       map: grassTexture(), roughness: 1, vertexColors: true,
     }));
     this.materials.set(
       'ground-cover',
-      new THREE.MeshStandardMaterial({ color: '#819b4f', roughness: 1, side: THREE.DoubleSide }),
+      surfaceMaterial({ color: '#819b4f', roughness: 1, side: THREE.DoubleSide }),
     );
     const bark = barkTexture();
     this.materials.set(
@@ -508,6 +578,7 @@ export class City {
     this.materials.get('glass')!.roughness = 0.22;
     this.materials.get('glass')!.metalness = 0.55;
     addHouseMaterials(this);
+    applyCoastalMaterials(this);
     this.ground();
     this.lowClouds = addSkyDistrict(this);
     for (const b of VIBE_BLOCKS) {
@@ -533,10 +604,13 @@ export class City {
     }
     this.street();
     this.beacons = new HouseBeacons(scene);
+    this.districtDoors = new DistrictDoors(scene, this.material('glass'), this.material('#b3aa84'));
     this.districtPlanting();
     this.roomMainframes();
     this.fountain();
     this.clockTowerAndSky();
+    this.coastalWater = addCoastalWorld(this);
+    this.billboards = new CoastalBillboards(this);
     addPublicSpaces(this);
     addIslandVenues(this);
     addRoadsideScenery(this);
@@ -548,7 +622,8 @@ export class City {
   material(key: string): THREE.MeshStandardMaterial {
     let m = this.materials.get(key);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ color: key, roughness: 0.85 });
+      m = surfaceMaterial({ color: key, roughness: 0.85 }, key.startsWith('#'));
+      if (/^#[0-9a-f]{6}$/i.test(key)) m.userData.staticPaint = key;
       this.materials.set(key, m);
     }
     return m;
@@ -566,11 +641,23 @@ export class City {
         new THREE.Vector3(1, 1, 1),
       ),
     );
-    let batch = this.batches.get(material);
-    if (!batch) {
-      batch = [];
-      this.batches.set(material, batch);
+    if (material.userData.staticPaint && this.materials.get(material.userData.staticPaint) === material &&
+        canUseDiffuse(material) && !material.map && !material.vertexColors && !material.flatShading &&
+        material.side === THREE.FrontSide && material.depthWrite && material.toneMapped && material.fog &&
+        !material.polygonOffset && !geometry.hasAttribute('color')) {
+      // Bake solid finishes with identical light response into vertex colors.
+      const rgb = new Float32Array(geometry.getAttribute('position').count * 3);
+      for (let i = 0; i < rgb.length; i += 3) material.color.toArray(rgb, i);
+      geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+      material = this.painted ??= surfaceMaterial({ vertexColors: true, roughness: 0.85 });
     }
+    const x = position.x, z = position.z;
+    const zone = position.y > 52 ? 'upper' : Math.abs(x) > 131 ? (x > 0 ? 'east' : 'west') :
+      Math.abs(z) > 131 ? (z > 0 ? 'south' : 'north') : material === this.painted ?
+      `city:${Math.floor((x + 32)/64)}:${Math.floor((z + 32)/64)}` : 'city';
+    geometry.userData.districtZone = zone;
+    let batch = this.batches.get(material);
+    if (!batch) this.batches.set(material, batch = []);
     batch.push(geometry);
   }
   box(
@@ -612,17 +699,44 @@ export class City {
     );
   }
   flush(): void {
-    for (const [mat, geometries] of this.batches) {
-      const flat = geometries.map((g) => (g.index ? g.toNonIndexed() : g));
-      const geo = mergeGeometries(flat);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.staticCity = true;
-      this.scene.add(mesh);
-      for (const g of new Set([...geometries, ...flat])) g.dispose();
+    for (const [material, parts] of this.batches) {
+      const matte: MatteBatch | undefined = canUseDiffuse(material) ? { full: material, meshes: [] } : undefined;
+      const groups = new Map<string, THREE.BufferGeometry[]>();
+      for (const geo of parts) {
+        // Vertex-painted buildings and foliage keep their authored colors and index buffers.
+        // Finishes with different vertex layouts cannot be merged by Three.js.
+        const layout = Object.entries(geo.attributes).sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, attr]) => [name, attr.itemSize, attr.normalized, attr.array.constructor.name].join(':')).join(',');
+        const indexedColor = !!geo.index && geo.hasAttribute('color');
+        const key = [geo.userData.districtZone, layout, indexedColor].join('/');
+        const group = groups.get(key);
+        if (group) group.push(geo); else groups.set(key, [geo]);
+      }
+      for (const group of groups.values()) {
+        for (const chunk of material.transparent ? [group] : staticGeometryChunks(group)) {
+          const source = chunk.map(g => g.index && !g.hasAttribute('color') ? g.toNonIndexed() : g);
+          const geometry = mergeGeometries(source);
+          geometry.computeBoundingSphere();
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.userData.staticCity = true;
+          mesh.matrixAutoUpdate = false;
+          this.scene.add(mesh);
+          if (matte) {
+            matte.meshes.push(mesh);
+            this.daylightSurfaces?.register(mesh, material);
+          }
+          for (const part of new Set([...chunk, ...source])) part.dispose();
+        }
+      }
+      if (matte) {
+        (this.matteBatches ??= []).push(matte);
+        if (this.highDetail === false && !this.vertexLighting) applyMatteQuality(matte, false);
+      }
     }
     this.batches.clear();
+    if (this.vertexLighting) this.daylightSurfaces?.setDetailed(false);
+    this.districtSigns?.flush(this.scene);
   }
   sign(
     text: string,
@@ -634,18 +748,9 @@ export class City {
     bg: string,
     rotation = 0,
     font?: string,
-  ): THREE.Mesh {
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshStandardMaterial({
-        map: labelTexture(text, bg, '#e4dfcb', 1024, Math.round((1024 * h) / w), font ?? 'bold 70px Georgia'),
-        roughness: 0.8,
-      }),
-    );
-    mesh.position.set(x, y, z);
-    mesh.rotation.y = rotation;
-    this.scene.add(mesh);
-    return mesh;
+    unlit = false,
+  ): THREE.Object3D {
+    return this.districtSigns.add(text, x, y, z, w, h, bg, rotation, font ?? 'bold 70px Georgia', unlit);
   }
   roadMark(x: number, z: number, w: number, d: number, material: string): void {
     const geometry = new THREE.PlaneGeometry(w, d);
@@ -690,7 +795,6 @@ export class City {
         d = s ? b.w : b.d;
       this.box(b.x, -0.005, b.z, w + 3.4, 0.05, d + 3.4, 'pavement');
     }
-    for (const x of [-13.7, 13.7]) this.box(x, 0.045, 8, 0.25, 0.14, 25, 'concrete');
     const crossings = [-6.2, 26];
     for (let z = -65; z < 69; z += 7) {
       if ((z > -7 && z < 24) || crossings.some((crossing) => Math.abs(z - crossing) < (3.3 + 3.2) / 2))
@@ -769,10 +873,10 @@ export class City {
     if (house) {
       addHouseExterior(this, b, HOUSES.indexOf(house) + 1, house.name, floorHeight);
       const p = toWorld(b, 0, 2.51, b.d / 2 + 0.39);
-      this.lampPositions.push(new THREE.Vector3(p.x, p.y, p.z));
+      this.lamps.add(p.x, p.y, p.z);
       const room = RESIDENT_HOMES.find(({ building }) => building.id === b.id)!;
       const dining = toWorld(b, room.lounge, 2.28, room.back + 3.61);
-      this.lampPositions.push(new THREE.Vector3(dining.x, dining.y, dining.z));
+      this.lamps.add(dining.x, dining.y, dining.z);
       return;
     } else {
       this.landmarkExterior(b, floorHeight, local, signage);
@@ -1117,7 +1221,7 @@ export class City {
         this.cylinder(x, 2.6, z, 0.07, 0.12, 5.2, 'metal');
         this.box(x, 5.27, z, 0.74, 0.17, 0.47, 'metal');
         this.box(x, 5.15, z, 0.62, 0.08, 0.39, 'street-lantern');
-        this.lampPositions.push(new THREE.Vector3(x, 4.98, z));
+        this.lamps.add(x, 4.98, z);
       }
     for (const [text, x, z] of [
       ['WEST ALDER', -67, 61],
@@ -1134,15 +1238,16 @@ export class City {
         this.box(x + (x < 0 ? 0.9 : -0.9), 5.19, z, 0.43, 0.13, 0.26, 'metal');
         const headX = x + (x < 0 ? 0.9 : -0.9);
         this.box(headX, 5.1, z, 0.33, 0.03, 0.19, 'street-lantern');
-        this.lampPositions.push(new THREE.Vector3(headX, 4.98, z));
+        this.lamps.add(headX, 4.98, z);
       }
-    for (const x of [-10, 10]) {
-      this.box(x, 0.3, 9, 2.3, 0.6, 7, 'concrete');
-      this.box(x, 0.61, 9, 2.05, 0.05, 6.7, 'soil');
+    for (const { x, z, w, h, d, treeZ, benchX: bx, benchZ: bz } of UNION_SQUARE_PLANTERS) {
+      const wallHeight = h - 0.04;
+      this.box(x, wallHeight / 2, z, w, wallHeight, d, 'concrete');
+      this.box(x, h - 0.03, z, w - 0.25, 0.05, d - 0.3, 'soil');
       for (let tuft = 0; tuft < 54; tuft++) {
         const dx = Math.sin(tuft * 19.37 + x) * 0.88;
-        const dz = 6 + ((tuft * 0.731) % 6);
-        if ([7, 11].some((treeZ) => dx * dx + (dz - treeZ) ** 2 < 0.2)) continue;
+        const dz = z - 3 + ((tuft * 0.731) % 6);
+        if (treeZ.some((tree) => dx * dx + (dz - tree) ** 2 < 0.2)) continue;
         for (let blade = 0; blade < 4; blade++) {
           const height = 0.09 + ((tuft + blade * 7) % 9) * 0.012;
           const leaf = new THREE.BufferGeometry();
@@ -1155,23 +1260,22 @@ export class City {
           this.add(
             leaf,
             this.material('ground-cover'),
-            new THREE.Vector3(x + dx, 0.64, dz),
+            new THREE.Vector3(x + dx, h, dz),
             new THREE.Euler(0, blade * 1.7 + tuft, 0),
           );
         }
       }
-      for (const z of [7, 11]) this.tree(x, z);
-      const bx = x < 0 ? x + 2.4 : x - 2.4;
-      for (let slat = 0; slat < 4; slat++) this.box(bx, 0.48, 8 + slat * 0.14, 2.1, 0.07, 0.1, 'wood');
-      for (let slat = 0; slat < 3; slat++) this.box(bx, 0.77 + slat * 0.15, 8.62, 2.1, 0.1, 0.065, 'wood');
+      for (const tree of treeZ) this.tree(x, tree);
+      for (let slat = 0; slat < 4; slat++) this.box(bx, 0.48, bz - 0.3 + slat * 0.14, 2.1, 0.07, 0.1, 'wood');
+      for (let slat = 0; slat < 3; slat++) this.box(bx, 0.77 + slat * 0.15, bz + 0.32, 2.1, 0.1, 0.065, 'wood');
       for (const dx of [-0.8, 0.8]) {
-        this.box(bx + dx, 0.25, 8.3, 0.08, 0.5, 0.6, 'metal');
-        this.box(bx + dx, 0.055, 8.3, 0.18, 0.08, 0.72, 'metal');
-        this.box(bx + dx, 0.77, 8.67, 0.06, 0.74, 0.07, 'metal');
-        this.box(bx + dx, 0.65, 8.04, 0.045, 0.28, 0.045, 'metal');
-        this.box(bx + dx, 0.8, 8.31, 0.085, 0.055, 0.66, 'metal');
+        this.box(bx + dx, 0.25, bz, 0.08, 0.5, 0.6, 'metal');
+        this.box(bx + dx, 0.055, bz, 0.18, 0.08, 0.72, 'metal');
+        this.box(bx + dx, 0.77, bz + 0.37, 0.06, 0.74, 0.07, 'metal');
+        this.box(bx + dx, 0.65, bz - 0.26, 0.045, 0.28, 0.045, 'metal');
+        this.box(bx + dx, 0.8, bz + 0.01, 0.085, 0.055, 0.66, 'metal');
         for (let slat = 0; slat < 4; slat++)
-          this.cylinder(bx + dx, 0.519, 8 + slat * 0.14, 0.014, 0.014, 0.009, '#777e77', 8);
+          this.cylinder(bx + dx, 0.519, bz - 0.3 + slat * 0.14, 0.014, 0.014, 0.009, '#777e77', 8);
       }
     }
     for (const [x, z] of [
@@ -1242,9 +1346,7 @@ export class City {
         ),
       );
     // Original parked cars; no vehicle controls are implied.
-    addParkedCar(this, -10, -20, '#407e76', 0);
-    addParkedCar(this, 11.5, 38, '#ad734f', Math.PI);
-    addParkedCar(this, 8.5, -29, '#58749e', Math.PI / 2);
+    for (const { x, z, color, yaw } of DISTRICT_PARKED_CARS) addParkedCar(this, x, z, color, yaw);
     addTownWasteBin(this, TOWN_WASTE.x, TOWN_WASTE.z);
     this.sign('VIBE TRIBE', 0, 4.6, 69, 12, 1.15, '#485a57', Math.PI, 'bold 72px Georgia');
     for (const x of [-6.4, 6.4]) this.box(x, 2.4, 69.2, 0.4, 4.8, 0.4, 'metal');
@@ -1351,21 +1453,17 @@ export class City {
 
   private districtPlanting(): void {
     const lampGeometry = new THREE.SphereGeometry(0.2, 10, 7);
+    const { offsetX, height, topRadius, baseRadius } = DISTRICT_TREE_LAMP;
     for (const [x, z] of DISTRICT_TREES) {
       this.tree(x, z);
       this.cylinder(x, 0.038, z, 1.13, 1.17, 0.075, '#454d3d', 16);
-      const lampPosition = new THREE.Vector3(x + 1.5, 2.9, z);
-      this.cylinder(lampPosition.x, 1.44, z, 0.06, 0.098, 2.88, 'metal', 8);
+      const lampPosition = new THREE.Vector3(x + offsetX, height + 0.02, z);
+      this.cylinder(lampPosition.x, height / 2, z, topRadius, baseRadius, height, 'metal', 8);
       this.add(lampGeometry.clone(), this.material('street-lantern'), lampPosition);
-      this.lampPositions.push(lampPosition);
+      this.lamps.add(lampPosition.x, lampPosition.y, lampPosition.z);
     }
     lampGeometry.dispose();
-    this.lampPositions.push(new THREE.Vector3(FOUNTAIN.x, 0.9, FOUNTAIN.z));
-    for (let i = 0; i < 2; i++) {
-      const light = new THREE.PointLight('#ffe4b3', 0, 7.7, 2);
-      this.districtLights.push(light);
-      this.scene.add(light);
-    }
+    this.lamps.add(FOUNTAIN.x, 0.9, FOUNTAIN.z);
   }
 
   pathLantern(x: number, z: number): void {
@@ -1373,7 +1471,7 @@ export class City {
     this.box(x, 3.02, z, 0.29, 0.38, 0.29, 'street-lantern');
     this.cylinder(x, 3.27, z, 0.045, 0.23, 0.19, 'metal', 6);
     this.box(x, 2.79, z, 0.34, 0.095, 0.34, 'metal');
-    this.lampPositions.push(new THREE.Vector3(x, 2.89, z));
+    this.lamps.add(x, 2.89, z);
   }
 
   fountain(): void {
@@ -1540,7 +1638,7 @@ export class City {
       this.add(new THREE.TorusGeometry(2.43, 0.11, 8, 48), this.material('metal'), position, rotation);
       this.add(new THREE.TorusGeometry(2.63, 0.14, 8, 48), this.material('concrete'), position, rotation);
     }
-    const skyGeometry = new THREE.SphereGeometry(350, 24, 16);
+    const skyGeometry = new THREE.SphereGeometry(715, 28, 20);
     const skyMaterial = (this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -1553,21 +1651,20 @@ export class City {
         stars: { value: 0 },
         time: { value: 0 },
         detail: { value: 1 },
+        noiseGrid: { value: cloudLattice() },
       },
       vertexShader: `varying vec3 direction;
-        void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+        void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);gl_Position.z=gl_Position.w;}`,
       fragmentShader: `
         uniform vec3 top, bottom, cloud;
         uniform float time, detail, sunGlow, stars;
         uniform vec3 sunDirection;
+        uniform highp sampler3D noiseGrid;
         varying vec3 direction;
         float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
         float noise(vec3 p){
           vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-          return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),
-            mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
-            mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),
-            mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
+          return texture(noiseGrid,(i+f+0.5)/64.0).r;
         }
         void main(){
           vec3 d=normalize(direction);
@@ -1593,82 +1690,28 @@ export class City {
     this.skyDome = new THREE.Mesh(skyGeometry, skyMaterial);
     this.skyDome.frustumCulled = false;
     // A sky must be drawn behind the whole town, even when a cinematic can see past its mesh radius.
-    this.skyDome.renderOrder = -100;
+    // Draw at far depth after opaque streets and houses, before transparent glass.
+    this.skyDome.renderOrder = 1000;
     this.scene.add(this.skyDome);
   }
   updateDoors(doors: Door[]): void {
     this.beacons.updateDoors(doors);
-    for (const d of doors) {
-      let visual = this.doors.get(d.id);
-      if (!visual) {
-        const root = new THREE.Group();
-        root.position.set(d.x, d.y ?? 0, d.z);
-        root.rotation.y = d.rotation;
-        const pivot = new THREE.Group();
-        pivot.position.x = -d.width / 2;
-        root.add(pivot);
-        const panel = new THREE.Mesh(
-          new THREE.BoxGeometry(d.width, d.height, 0.17),
-          this.material(d.group ? '#526768' : '#636954'),
-        );
-        panel.position.set(d.width / 2, d.height / 2, 0);
-        panel.castShadow = panel.receiveShadow = true;
-        pivot.add(panel);
-        const window = new THREE.Mesh(
-          new THREE.BoxGeometry(d.width - 0.24, 1.1, 0.185),
-          this.material('glass'),
-        );
-        window.position.set(d.width / 2, 1.91, 0);
-        pivot.add(window);
-        for (const z of [-0.14, 0.14]) {
-          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 0.035), this.material('#b3aa84'));
-          handle.position.set(d.width - 0.19, 1.05, z);
-          pivot.add(handle);
-        }
-        const label = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.23, 0.31),
-          new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
-        );
-        label.position.set(d.width / 2, 1.3, 0.102);
-        pivot.add(label);
-        const insideLabel = label.clone();
-        insideLabel.position.z = -0.102;
-        insideLabel.rotation.y = Math.PI;
-        pivot.add(insideLabel);
-        this.scene.add(root);
-        visual = { pivot, label, textureKey: '', angle: 0 };
-        this.doors.set(d.id, visual);
-      }
-      const house = houseFor(d.id);
-      const text = house
-        ? d.owner
-          ? 'Occupied · ' + (d.ownerName || 'Resident')
-          : 'Available to occupy'
-          : d.group
-          ? d.name
-          : d.public
-            ? 'Shared entrance'
-            : d.name;
-      if (visual.textureKey !== text) {
-        const mat = visual.label.material as THREE.MeshBasicMaterial;
-        mat.map?.dispose();
-        mat.map = labelTexture(
-          text,
-          d.owner ? '#394c40' : '#d0c9b0',
-          d.owner ? '#e3ddc5' : '#39473f',
-          512,
-          128,
-          'bold 36px sans-serif',
-        );
-        mat.needsUpdate = true;
-        visual.textureKey = text;
-      }
-      visual.angle = d.open ? -Math.PI * 0.48 : 0;
-    }
+    this.districtDoors.setDoors(doors);
   }
-  setQuality(quality: 'low' | 'high'): void {
-    this.highDetail = quality === 'high';
+  setQuality(quality: 'low' | 'high', adaptive = false): void {
+    const high = quality === 'high';
+    const vertexLighting = adaptive && !high;
+    if (high !== this.highDetail || vertexLighting !== this.vertexLighting) {
+      this.highDetail = high;
+      this.vertexLighting = vertexLighting;
+      // Low retains nearby lamp lighting on matte finishes. Adaptive can evaluate
+      // daylight at vertices when a full-resolution district exceeds its frame budget.
+      this.daylightSurfaces?.setDetailed(!vertexLighting);
+      if (!vertexLighting && this.matteBatches)
+        for (const batch of this.matteBatches) applyMatteQuality(batch, high);
+    }
     this.skyMaterial.uniforms.detail.value = this.highDetail ? 1 : 0;
+    this.lamps.setQuality(this.highDetail);
   }
   setDaylight(phase: number): void {
     const fraction = phase - Math.floor(phase);
@@ -1693,12 +1736,10 @@ export class City {
     const height = Math.sin(angle);
     this.sunOffset.set(-Math.cos(angle) * 49, 12 + Math.abs(height) * 48, 17 + 14 * height);
     uniforms.sunDirection.value.copy(this.sunOffset).normalize();
+    this.daylightSurfaces.update(this.hemisphere, this.sun, this.sunOffset);
+    this.coastalWater.illuminate(uniforms.bottom.value, uniforms.sunDirection.value, this.sun.intensity);
     uniforms.stars.value = THREE.MathUtils.smoothstep(-height, 0.10, 0.83);
-    // Warm fixtures become visible while sky light remains, and fade through sunrise.
-    const dusk = THREE.MathUtils.smoothstep(fraction, 0.285, 0.485);
-    const lateNight = 1 - THREE.MathUtils.smoothstep(fraction, 0.96, 1.14);
-    const dawn = 1 - THREE.MathUtils.smoothstep(fraction + 1, 0.96, 1.14);
-    this.lampStrength = 0.11 + 0.89 * (dusk * lateNight + dawn);
+    this.lampStrength = districtLampStrength(fraction);
     this.material('house-window').emissiveIntensity = 0.04 + 0.15 * this.lampStrength;
     this.material('house-window-lit').emissiveIntensity = 0.08 + 1.04 * this.lampStrength;
     this.material('house-lantern').emissiveIntensity = 0.20 + 1.52 * this.lampStrength;
@@ -1707,20 +1748,10 @@ export class City {
   update(time: number, dt: number, focus: Vec3): void {
     this.homes.update(focus);
     this.skyDome.position.set(focus.x, focus.y, focus.z);
+    this.coastalWater.animate(time);
     this.beacons.animate(time);
     this.drones.update(time);
-    // Reuse two unshadowed lights rather than adding a light source to each lamp.
-    for (let i = 0; i < this.districtLights.length; i++) {
-      const bestDistance = { distance: Infinity, position: undefined as THREE.Vector3 | undefined };
-      for (const position of this.lampPositions) {
-        if (i > 0 && this.districtLights[0].position.equals(position)) continue;
-        const distance = (position.x - focus.x) ** 2 + (position.z - focus.z) ** 2;
-        if (distance < bestDistance.distance) Object.assign(bestDistance, { distance, position });
-      }
-      const light = this.districtLights[i];
-      if (bestDistance.position) light.position.copy(bestDistance.position);
-      light.intensity = 26 * this.lampStrength * (1 - THREE.MathUtils.smoothstep(bestDistance.distance, 64, 250));
-    }
+    this.lamps.update(focus, this.lampStrength);
     for (const lamp of this.interiorLights) {
       const dx = focus.x - lamp.position.x,
         dy = focus.y - lamp.position.y,
@@ -1735,11 +1766,11 @@ export class City {
     // Keep detailed shadows around the viewer as they enter the outer neighborhoods.
     const x = Math.round(focus.x / 8) * 8,
       z = Math.round(focus.z / 8) * 8;
-    this.sun.position.set(x + this.sunOffset.x, this.sunOffset.y, z + this.sunOffset.z);
-    this.sun.target.position.set(x, 0, z);
-    for (const visual of this.doors.values())
-      visual.pivot.rotation.y = THREE.MathUtils.damp(visual.pivot.rotation.y, visual.angle, 12, dt);
-    const nearFountain = focus.x * focus.x + (focus.z - 9) ** 2 < 60 ** 2;
+    const level = focus.y > 45 ? 72 : 0;
+    this.sun.position.set(x + this.sunOffset.x, level + this.sunOffset.y, z + this.sunOffset.z);
+    this.sun.target.position.set(x, level, z);
+    this.districtDoors.animate(dt);
+    const nearFountain = focus.x * focus.x + (focus.z - 9) ** 2 + focus.y * focus.y < 60 ** 2;
     this.fountainDrops.visible = nearFountain && this.highDetail;
     this.fountainRipples.visible = nearFountain;
     if (!nearFountain) return;

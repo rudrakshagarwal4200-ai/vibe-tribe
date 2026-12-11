@@ -309,8 +309,9 @@ export class VibePhone {
     }
     if (action === 'dial') {
       if (PHONE_NUMBER_PATTERN.test(this.digits)) {
-        this.options.send({ type: 'phone-dial', number: this.digits });
-        this.notice.textContent = 'Dialing…';
+        this.notice.textContent = this.options.send({ type: 'phone-dial', number: this.digits })
+          ? 'Dialing…'
+          : 'Reconnecting to the district…';
       }
       return;
     }

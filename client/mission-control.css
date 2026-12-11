@@ -1,10 +1,82 @@
-.mission-dock { position: fixed; inset: auto auto max(5vh, 26px) 50%; width: min(510px, 92vw); margin: 0; transform: translateX(-50%); padding: 15px 19px; border: 1px solid #e1cf9a76; border-radius: 13px; color: #eee9da; background: #122323eb; box-shadow: 0 12px 50px #091a1a72; text-align: center; }
-.mission-dock::backdrop { background: transparent; }
-.mission-dock h2 { margin: 0 0 6px; color: #ffe6b1; font-size: clamp(17px, 3vw, 26px); }
-.mission-dock p { margin: 6px 0; }
-.mission-dock > div:not(.mission-progress) { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
-.mission-dock button { border: 1px solid #e3bf7d88; background: #302e24; border-radius: 7px; color: #f9e5ba; padding: 8px 10px; font: inherit; cursor: pointer; }
-.mission-dock button:hover { background: #524534; }
-.mission-dock button:focus-visible { outline: 2px solid #ffe6b1; outline-offset: 2px; }
-.mission-progress { min-height: 4px; margin-top: 10px; border-radius: 7px; background: linear-gradient(to right, #eab878 var(--mission-progress, 0%), #354943 var(--mission-progress, 0%)); }
-.expedition-in-progress #crosshair, .expedition-in-progress #target { visibility: hidden; }
+.mission-dock {
+  position: fixed;
+  inset: auto auto max(5vh, 26px) 50%;
+  width: min(510px, 92vw);
+  margin: 0;
+  transform: translateX(-50%);
+  padding: 15px 19px;
+  border: 1px solid #e1cf9a76;
+  border-radius: 13px;
+  color: #eee9da;
+  background: #122323eb;
+  box-shadow: 0 12px 50px #091a1a72;
+  text-align: center;
+}
+.mission-dock::backdrop {
+  background: transparent;
+}
+.mission-dock h2 {
+  margin: 0 0 6px;
+  color: #ffe6b1;
+  font-size: clamp(17px, 3vw, 26px);
+}
+.mission-dock p {
+  margin: 6px 0;
+}
+.mission-dock > div:not(.mission-progress) {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mission-dock button {
+  border: 1px solid #e3bf7d88;
+  background: #302e24;
+  border-radius: 7px;
+  color: #f9e5ba;
+  padding: 8px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.mission-dock button:hover {
+  background: #524534;
+}
+.mission-dock button:focus-visible {
+  outline: 2px solid #ffe6b1;
+  outline-offset: 2px;
+}
+.mission-progress {
+  min-height: 4px;
+  margin-top: 10px;
+  border-radius: 7px;
+  background: linear-gradient(
+    to right,
+    #eab878 var(--mission-progress, 0%),
+    #354943 var(--mission-progress, 0%)
+  );
+}
+.expedition-in-progress #crosshair,
+.expedition-in-progress #target {
+  visibility: hidden;
+}
+.mission-course {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  margin: 0.25em 0.5em 0.5em;
+  color: #e7dbbc;
+  font-size: 0.9em;
+}
+.mission-course select {
+  color: #fff0cf;
+  background: #263b3a;
+  border: 1px solid #a99d79;
+  border-radius: 5px;
+  padding: 0.28em 0.55em;
+  font: inherit;
+}
+.mission-dock [data-course-guidance] {
+  color: #c2dfdd;
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import {
   ARENA,
   BRAND_ROOMS,
@@ -7,6 +6,7 @@ import {
   MEETUP_STALLS,
   BAZAAR_SHOPS,
   SHOWCASE,
+  atTournamentRing,
   atVenue,
   venueBox,
 } from '../shared/island-venues.ts';
@@ -28,7 +28,9 @@ export function islandTarget(position: Vec3): AimTarget | undefined {
   const shop = BAZAAR_SHOPS.find((room) => atVenue(position, room));
   if (shop)
     return { kind: 'island', id: shop.id, title: shop.name, detail: shop.category, hint: 'E · Browse shop' };
-  const place = [SHOWCASE, ARENA, MEETUP].find((room) => atVenue(position, room, 0.6));
+  const place = [SHOWCASE, ARENA, MEETUP].find((room) =>
+    room === ARENA ? atTournamentRing(position) : atVenue(position, room, room === SHOWCASE ? 0.6 : 0),
+  );
   if (place) return { kind: 'island', id: place.id, title: place.name, detail: '', hint: 'E · Open' };
 }
 
@@ -47,7 +49,7 @@ function addRoom(city: City, room: Room) {
     city.box(x + side * 1.59, 1.23, z + (front * depth) / 2, 0.25, 2.46, 0.2, '#222b37');
     city.box(x + side * (width / 4 + 0.43), 0.66, z - front * (depth / 2 - 0.68), 2.3, 1.28, 0.05, color);
   }
-  const label = city.sign(
+  city.sign(
     room.name,
     x,
     height - 0.77,
@@ -57,8 +59,8 @@ function addRoom(city: City, room: Room) {
     color,
     yaw,
     '700 96px sans-serif',
+    true,
   );
-  label.material = new THREE.MeshBasicMaterial({ map: (label.material as THREE.MeshStandardMaterial).map });
   const interiorLabel = room.category;
   city.sign(
     interiorLabel,

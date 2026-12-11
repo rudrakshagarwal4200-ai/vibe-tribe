@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 /** Isolated real workerd instance. Never falls back to a public deployment. */
 export async function startLocalWorker(
-  options: { persistTo?: string; vars?: Record<string, string>; port?: number } = {},
+  options: { persistTo?: string; vars?: Record<string, string>; port?: number; assetDirectory?: string } = {},
 ) {
   // Fail promptly on restricted hosts instead of leaving Wrangler's startup pending.
   await new Promise<void>((resolve, reject) => {
@@ -20,6 +20,7 @@ export async function startLocalWorker(
   try {
     const worker = await unstable_dev('server/worker.ts', {
       config: 'wrangler.jsonc',
+      ...(options.assetDirectory ? { assets: options.assetDirectory } : {}),
       local: true,
       logLevel: 'error',
       envFiles: [],

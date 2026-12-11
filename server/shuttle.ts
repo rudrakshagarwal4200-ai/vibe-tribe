@@ -2,6 +2,7 @@ import {
   findLanding,
   landingClear,
   SHUTTLE_ALTITUDE,
+  SHUTTLE_CLIMB_SPEED,
   SHUTTLE_SPEED,
   SHUTTLE_STOPS,
   shuttleBoardRange,
@@ -13,6 +14,7 @@ import {
 import { insideBuilding } from '../shared/map.ts';
 import type { Box, Player, Vec3 } from '../shared/types.ts';
 import { ShowcaseShuttle } from './showcase-shuttle.ts';
+import { privateLeg, sampleLeg } from '../shared/shuttle-flight.ts';
 
 interface Craft {
   view: ShuttleView;
@@ -22,9 +24,12 @@ interface Craft {
   rider?: Player;
   safePosition?: Vec3;
   retiring?: boolean;
+  bearing?: number;
 }
 
 const READY_MS = 90_000;
+const cruiseSpeed = (from: Vec3, to: Vec3) =>
+  Math.abs(to.y - from.y) > 0.05 ? SHUTTLE_CLIMB_SPEED : SHUTTLE_SPEED;
 
 export class ShuttleFleet {
   private craft = new Map<string, Craft>();
@@ -73,7 +78,12 @@ export class ShuttleFleet {
     else this.returnHome(craft);
   }
 
-  handle(player: Player, message: ShuttleClientMessage, boxes: readonly Box[], now = Date.now()): string | undefined {
+  handle(
+    player: Player,
+    message: ShuttleClientMessage,
+    boxes: readonly Box[],
+    now = Date.now(),
+  ): string | undefined {
     const craft = this.craft.get(player.id);
     if (message.action === 'showcase') {
       if (craft?.rider) return 'Step out of your private shuttle first.';
@@ -131,12 +141,16 @@ export class ShuttleFleet {
           (craft.safePosition && findLanding(craft.safePosition, boxes, 12));
         if (!alternate) {
           if (!rider) this.returnHome(craft);
+          else {
+            view.leg = undefined;
+            view.departedAt = view.arrivesAt = undefined;
+          }
           continue;
         }
         this.route(craft, alternate, view.phase);
       }
       const previous = { x: view.x, y: view.y, z: view.z };
-      this.move(craft, dt * SHUTTLE_SPEED);
+      this.move(craft, dt, now);
       if (rider) {
         rider.x += view.x - previous.x;
         rider.y += view.y - previous.y;
@@ -145,6 +159,8 @@ export class ShuttleFleet {
         rider.grounded = view.y <= 0.02;
       }
       if (craft.path.length) continue;
+      view.leg = undefined;
+      view.departedAt = view.arrivesAt = undefined;
       if (view.phase === 'returning') {
         view.phase = 'parked';
         view.heading = craft.home.heading;
@@ -170,7 +186,11 @@ export class ShuttleFleet {
   private route(craft: Craft, destination: Vec3, phase: ShuttleView['phase']): void {
     const { view } = craft;
     craft.view.phase = phase;
+    view.leg = undefined;
+    view.departedAt = view.arrivesAt = undefined;
     const horizontal = Math.hypot(destination.x - view.x, destination.z - view.z);
+    craft.bearing =
+      horizontal < 0.05 ? undefined : Math.atan2(destination.x - view.x, destination.z - view.z);
     craft.path =
       horizontal < 0.05
         ? [destination]
@@ -181,26 +201,33 @@ export class ShuttleFleet {
           ];
   }
 
-  private move(craft: Craft, remaining: number): void {
+  private move(craft: Craft, dt: number, now: number): void {
     const { view } = craft;
-    while (remaining > 0 && craft.path.length) {
-      const target = craft.path[0];
-      const dx = target.x - view.x,
-        dy = target.y - view.y,
-        dz = target.z - view.z;
-      const distance = Math.hypot(dx, dy, dz);
-      if (distance < 1e-7) {
-        craft.path.shift();
-        continue;
+    let start = now - dt * 1000;
+    if (view.departedAt === undefined) {
+      view.departedAt = start;
+      let eta = start;
+      let from: Vec3 = view;
+      for (const waypoint of craft.path) {
+        eta += privateLeg(from, waypoint, eta, cruiseSpeed(from, waypoint)).duration;
+        from = waypoint;
       }
-      const travel = Math.min(remaining, distance);
-      const fraction = travel / distance;
-      view.x += dx * fraction;
-      view.y += dy * fraction;
-      view.z += dz * fraction;
-      if (Math.hypot(dx, dz) > 0.05) view.heading = Math.atan2(dx, dz);
-      remaining -= travel;
-      if (travel >= distance) craft.path.shift();
+      view.arrivesAt = eta;
+    }
+    while (craft.path.length) {
+      const target = craft.path[0];
+      const leg = (view.leg ??= privateLeg(view, target, start, cruiseSpeed(view, target)));
+      sampleLeg(leg, now, view);
+      const bearing =
+        view.phase === 'returning' && craft.path.length === 1 ? craft.home.heading : craft.bearing;
+      if (bearing !== undefined) {
+        const turn = bearing - view.heading;
+        view.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-2.2 * dt));
+      }
+      if (now < leg.start + leg.duration) break;
+      start = leg.start + leg.duration;
+      craft.path.shift();
+      view.leg = undefined;
     }
   }
 }

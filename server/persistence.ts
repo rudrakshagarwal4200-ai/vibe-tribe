@@ -1,4 +1,5 @@
 import type { Profile, SavedWorld } from './game.ts';
+import { validSavedBillboards } from '../shared/billboards.ts';
 import { EVIDENCE_CAPACITY, JOBS, MAX_ENTITIES, POCKET_CAPACITY, PROPS, WEAPONS } from '../shared/catalog.ts';
 import { WORLD_EXTENT } from '../shared/sky-district.ts';
 import { validContractState } from './contracts.ts';
@@ -195,6 +196,8 @@ export function validateWorld(value: unknown): asserts value is SavedWorld {
       (value.districtClock.changedAt !== undefined && !number(value.districtClock.changedAt, 0, 1e15)))
   )
     throw new Error('Invalid district clock.');
+  if (value.billboards !== undefined && !validSavedBillboards(value.billboards, value.savedAt as number))
+    throw new Error('Invalid saved billboard campaigns.');
   const owners = new Set(value.profiles.map((p) => p.id));
   if (value.contracts !== undefined && !validContractState(value.contracts, owners, value.savedAt as number))
     throw new Error('Invalid saved contracts.');

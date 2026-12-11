@@ -7,11 +7,13 @@ import {
   EXPEDITION_HATCH,
   EXPEDITION_PILOT,
   EXPEDITION_PILOT_RADIUS,
+  EXPEDITION_PORTS,
   EXPEDITION_RETURN_MS,
   EXPEDITION_SURFACE_MS,
   EXPEDITION_TRAVEL,
   expeditionDiveMinimum,
   expeditionNear,
+  expeditionSpaceDeparture,
   expeditionSpacePathClear,
   type ExpeditionClientMessage,
   type ExpeditionPhase,
@@ -45,6 +47,7 @@ export class Expedition {
   private controller?: Rider;
   private input?: PilotInput;
   private origin = dockedPose();
+  private returnRail: Vec3[] = [];
   private state: Omit<ExpeditionView, 'crew' | 'controller'>;
 
   constructor(now: number) {
@@ -94,6 +97,34 @@ export class Expedition {
 
   private transition(phase: ExpeditionPhase, now: number, duration?: number): void {
     this.origin = { ...this.state.vessel };
+    if (phase === 'returning' && this.state.destination === 'space') {
+      const berth = expeditionSpaceDeparture(0);
+      const high = { x: berth.x, y: 215, z: berth.z };
+      // Find a clear climb even if a pilot returns from the underside of a planet.
+      const candidates: Vec3[] = [{ ...this.origin, y: 215 }];
+      for (const radius of [100, 240])
+        for (let i = 0; i < 12; i++) {
+          const angle = (i * Math.PI) / 6;
+          candidates.push({
+            x: this.origin.x + Math.cos(angle) * radius,
+            z: this.origin.z + Math.sin(angle) * radius,
+            y: this.origin.y,
+          });
+        }
+      this.returnRail = [this.origin];
+      for (const out of candidates) {
+        const up = { ...out, y: 215 };
+        if (
+          expeditionSpacePathClear(this.origin, out) &&
+          expeditionSpacePathClear(out, up) &&
+          expeditionSpacePathClear(up, high)
+        ) {
+          this.returnRail.push(out, up, high, berth);
+          break;
+        }
+      }
+      if (expeditionSpacePathClear(this.origin, berth)) this.returnRail = [this.origin, berth];
+    }
     this.state.phase = phase;
     this.state.phaseStartedAt = now;
     this.state.phaseEndsAt = duration ? now + duration : null;
@@ -202,6 +233,9 @@ export class Expedition {
       } else if (!this.releaseCrew('hall', boxes, residents))
         return 'Clear the boarding area before launching.';
       this.state.destination = destination;
+      this.state.course =
+        destination === 'space' ? EXPEDITION_PORTS.find((body) => body.id === message.course)?.id : undefined;
+      if (destination === 'space') this.state.vessel = expeditionSpaceDeparture(0, this.state.course);
       this.transition('departing', now, EXPEDITION_DEPARTURE_MS[destination]);
       return;
     }
@@ -314,8 +348,40 @@ export class Expedition {
     progress: number,
   ): void {
     const ease = progress * progress * (3 - 2 * progress);
-    const travel =
-      (phase === 'submerging' && destination === 'sea') || (phase === 'departing' && destination === 'space');
+    if (destination === 'space' && phase === 'departing') {
+      const next = expeditionSpaceDeparture(progress, this.state.course);
+      if (expeditionSpacePathClear(this.state.vessel, next)) this.state.vessel = next;
+      return;
+    }
+    if (destination === 'space' && phase === 'returning') {
+      const rail = this.returnRail;
+      const span = (a: Vec3, b: Vec3) => Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      let remaining = ease * rail.reduce((sum, b, i) => sum + (i ? span(rail[i - 1], b) : 0), 0);
+      for (let i = 1; i < rail.length; i++) {
+        const a = rail[i - 1],
+          b = rail[i],
+          length = span(a, b);
+        if (length > 0 && (remaining <= length || i === rail.length - 1)) {
+          const t = cap(remaining / length, 0, 1);
+          const heading =
+            Math.hypot(b.x - a.x, b.z - a.z) > 0.001
+              ? Math.atan2(b.x - a.x, b.z - a.z)
+              : this.state.vessel.heading;
+          this.state.vessel = {
+            x: a.x + (b.x - a.x) * t,
+            y: a.y + (b.y - a.y) * t,
+            z: a.z + (b.z - a.z) * t,
+            heading,
+            speed: 18 * (1 - ease),
+            verticalSpeed: 0,
+          };
+          break;
+        }
+        remaining -= length;
+      }
+      return;
+    }
+    const travel = phase === 'submerging' && destination === 'sea';
     const goal = travel && destination ? EXPEDITION_TRAVEL[destination].y : 0;
     const pose = {
       x: this.origin.x * (1 - ease),
@@ -344,7 +410,8 @@ export class Expedition {
       this.transition('sea-docked', now);
     } else if ((phase === 'departing' || phase === 'submerging') && destination) {
       this.state.mode = destination;
-      this.state.vessel.y = EXPEDITION_TRAVEL[destination].y;
+      if (destination === 'space') this.state.vessel = expeditionSpaceDeparture(1, this.state.course);
+      else this.state.vessel.y = EXPEDITION_TRAVEL[destination].y;
       this.transition('exploring', now);
     } else if (phase === 'surfacing') {
       this.transition('sea-docked', now);
@@ -354,6 +421,7 @@ export class Expedition {
     } else if (phase === 'returning') {
       this.state.mode = 'home';
       this.state.destination = null;
+      this.state.course = undefined;
       this.transition('docked', now);
       const released = new Set<string>();
       this.releaseCrew('hall', boxes, residents, released);
@@ -379,9 +447,10 @@ export class Expedition {
     const z = vessel.z + Math.cos(vessel.heading) * vessel.speed * dt;
     const y = vessel.y + vessel.verticalSpeed * dt;
     const insideRange = Math.hypot(x, z) <= limits.range;
-    const minimumY = destination === 'sea'
-      ? expeditionDiveMinimum(insideRange ? x : vessel.x, insideRange ? z : vessel.z)
-      : limits.minimumY;
+    const minimumY =
+      destination === 'sea'
+        ? expeditionDiveMinimum(insideRange ? x : vessel.x, insideRange ? z : vessel.z)
+        : limits.minimumY;
     const next = {
       x: insideRange ? x : vessel.x,
       y: cap(y, minimumY, limits.maximumY),

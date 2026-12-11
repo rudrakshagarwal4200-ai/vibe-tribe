@@ -60,7 +60,7 @@ const gardenerPatrol = patrol(
   [
     pavement(5.5, -12),
     pavement(7.8, -4),
-    pavement(6.35, 3.5),
+    pavement(5.95, 3.5),
     pavement(6.25, 14.5),
     pavement(3.6, 23.5),
     pavement(2.5, 17.5),

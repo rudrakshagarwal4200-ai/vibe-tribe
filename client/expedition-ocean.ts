@@ -1,28 +1,92 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { expeditionSeafloor } from '../shared/expedition.ts';
+import { WORLD_DECKS } from '../shared/sky-district.ts';
 import { OceanWildlife } from './expedition-wildlife.ts';
+import { immerse, PropWash } from './expedition-water-light.ts';
+import { driftingJellies } from './expedition-jellies.ts';
 
 const seed = (id: number) => THREE.MathUtils.euclideanModulo(Math.sin(id * 43.77 + 2.3) * 43758.5453, 1);
 const TAU = Math.PI * 2;
-const shallow = new THREE.Color('#3691a3');
-const deep = new THREE.Color('#102938');
+const shallow = new THREE.Color('#368e9e');
+const deep = new THREE.Color('#092638');
+const bedSize = 1160,
+  bedCells = 224;
+function reefBed(x: number, z: number) {
+  const step = bedSize / bedCells,
+    ix = (x + bedSize / 2) / step,
+    iz = (z + bedSize / 2) / step;
+  const fx = ix - Math.floor(ix),
+    fz = iz - Math.floor(iz),
+    ax = x - fx * step,
+    az = z - fz * step;
+  const b = expeditionSeafloor(ax, az + step),
+    d = expeditionSeafloor(ax + step, az);
+  return fx + fz < 1
+    ? (1 - fx - fz) * expeditionSeafloor(ax, az) + fz * b + fx * d
+    : (fx + fz - 1) * expeditionSeafloor(ax + step, az + step) + (1 - fx) * b + (1 - fz) * d;
+}
+function stoneFinish(material: THREE.MeshStandardMaterial, name: string, repeat: number, bump: number) {
+  const loader = new THREE.TextureLoader();
+  for (const kind of ['color', 'normal'] as const)
+    loader.load(
+      '/expedition/reef/' + name + '-' + kind + '.webp',
+      (texture) => {
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.setScalar(repeat);
+        texture.anisotropy = 4;
+        if (kind === 'color') {
+          texture.colorSpace = THREE.SRGBColorSpace;
+          material.map = texture;
+        } else {
+          material.normalMap = texture;
+          material.normalScale.setScalar(bump);
+        }
+        material.needsUpdate = true;
+      },
+      undefined,
+      () => {
+        /* Keep the procedural substrate if the local image is unavailable. */
+      },
+    );
+}
+let sheet: THREE.PlaneGeometry | undefined;
+export function oceanSheet() {
+  if (sheet) return sheet;
+  sheet = new THREE.PlaneGeometry(2, 2, 160, 160).rotateX(-Math.PI / 2);
+  const pos = sheet.attributes.position;
+  const span = (v: number) =>
+    Math.sign(v) * (Math.abs(v) * 685 + Math.max(0, (Math.abs(v) - 0.8) / 0.2) ** 2 * 3800);
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, span(pos.getX(i)), 0, span(pos.getZ(i)));
+  sheet.computeBoundingSphere();
+  return sheet;
+}
 
 export function oceanSurface(clock: { value: number }): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     forceSinglePass: true,
-    uniforms: { seaTime: clock, haze: { value: shallow.clone() } },
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      seaTime: clock,
+      haze: { value: shallow.clone() },
+      overReef: { value: 0 },
+      landing: { value: 0 },
+      pulse: { value: 0 },
+    },
     vertexShader: `
+      uniform float seaTime;
       varying vec3 waterPosition;
       void main() {
         vec4 world=modelMatrix*vec4(position,1.0);
+        world.y+=.26*sin(dot(world.xz,vec2(.043,.068))-seaTime*.71)+.16*sin(dot(world.xz,vec2(-.081,.029))+seaTime*.64);
         waterPosition=world.xyz;
         gl_Position=projectionMatrix*viewMatrix*world;
       }
     `,
     fragmentShader: `
-      uniform float seaTime;
+      uniform float seaTime,overReef,landing,pulse;
       uniform vec3 haze;
       varying vec3 waterPosition;
       void main() {
@@ -36,31 +100,43 @@ export function oceanSurface(clock: { value: number }): THREE.ShaderMaterial {
         b+=sin(c*0.52)*0.34;
         vec2 slope=vec2(0.086,0.039)*cos(a)+vec2(-0.039,0.112)*cos(b)
           +vec2(0.068,-0.050)*cos(c)+vec2(0.036,0.043)*cos(d);
+        slope+=vec2(.011,.018)*cos(dot(p,vec2(.043,.068))-t*.71)+vec2(-.013,.005)*cos(dot(p,vec2(-.081,.029))+t*.64);
+        float capillary=dot(p,vec2(2.2,-1.4))+sin(d)*.85-t*2.75;
+        slope+=vec2(.026,-.017)*cos(capillary)*(1.-smoothstep(.25,1.8,fwidth(capillary)));
         vec3 n=normalize(vec3(-slope.x,1.0,-slope.y));
         vec3 view=normalize(cameraPosition-waterPosition);
         vec3 sun=normalize(vec3(-0.36,0.86,0.31));
         float distanceToEye=length(cameraPosition-waterPosition);
         float glint=pow(max(0.0,dot(reflect(-sun,n),view)),85.0);
         float crest=sin(a)+sin(b)+0.38*sin(c);
-        vec3 color;
+        vec3 color; float alpha=1.;
         if (view.y>=0.0) {
           float fresnel=pow(1.0-max(0.0,dot(n,view)),5.0);
           vec3 reflection=mix(vec3(0.085,0.24,0.34),vec3(0.42,0.59,0.69),fresnel);
           color=mix(vec3(0.019,0.135,0.169)*(0.86+0.19*crest),reflection,0.23+0.66*fresnel);
           color+=vec3(1.05,0.94,0.72)*glint;
+          alpha=mix(1.,clamp(.14+.78*fresnel+.57*glint,.14,1.),overReef);
           float foam=smoothstep(1.91,2.33,crest)*smoothstep(0.27,0.79,sin(c*3.0+d));
           color=mix(color,vec3(0.41,0.62,0.67),foam*0.52*(1.0-smoothstep(70.0,270.0,distanceToEye)));
+          if(landing>.001){
+            float gap=1.e5;
+            ${WORLD_DECKS.map((deck) => 'gap=min(gap,abs(length(p-vec2(' + deck.x.toFixed(1) + ',' + deck.z.toFixed(1) + '))-' + deck.radius.toFixed(1) + '));').join('\n')}
+            float wave=gap-pulse*28.+sin(dot(p,vec2(.41,.37)))*.41;
+            float trail=exp(-abs(wave)*.14)*(.48+.52*cos(wave*2.3));
+            color=mix(color,vec3(.62,.80,.83),landing*trail*.86);
+          }
         } else {
-          float aperture=smoothstep(0.52,0.90,dot(n,-view));
+          // The sky is visible through Snell's window; grazing rays reflect the water column.
+          float aperture=smoothstep(0.645,0.705,dot(n,-view));
           float sunlight=pow(max(0.0,dot(normalize(-view+vec3(slope.x,0.0,slope.y)*0.7),sun)),23.0);
-          vec3 transmission=vec3(0.16,0.49,0.57)+vec3(0.45,0.53,0.47)*sunlight;
-          color=mix(vec3(0.023,0.20,0.25)*(0.87+0.22*crest),transmission,aperture);
+          vec3 transmission=vec3(0.33,0.64,0.76)+vec3(0.84,0.77,0.56)*sunlight;
+          color=mix(haze*(.90+.17*crest),transmission,aperture);
         }
-        gl_FragColor=vec4(color,1.0);
+        gl_FragColor=vec4(color,alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         if (view.y<0.0) {
-          float hazeFactor=smoothstep(47.0,340.0,distanceToEye);
+          float hazeFactor=1.-exp(-max(0.,distanceToEye-10.)*.009);
           gl_FragColor.rgb=mix(gl_FragColor.rgb,linearToOutputTexel(vec4(haze,1.0)).rgb,hazeFactor);
         }
       }
@@ -69,12 +145,13 @@ export function oceanSurface(clock: { value: number }): THREE.ShaderMaterial {
 }
 
 function seafloor(clock: { value: number }) {
-  const geometry = new THREE.PlaneGeometry(1160, 1160, 160, 160).rotateX(-Math.PI / 2);
+  const geometry = new THREE.PlaneGeometry(bedSize, bedSize, bedCells, bedCells).rotateX(-Math.PI / 2);
   const positions = geometry.attributes.position;
   for (let i = 0; i < positions.count; i++)
     positions.setY(i, expeditionSeafloor(positions.getX(i), positions.getZ(i)));
   geometry.computeVertexNormals();
   const material = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+  stoneFinish(material, 'shelf', bedSize / 7.2, 0.76);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.seaTime = clock;
     shader.vertexShader =
@@ -98,14 +175,16 @@ function seafloor(clock: { value: number }) {
       float shallowShelf=smoothstep(-150.0,-45.0,seabed.y);
       float slope=abs(normalize(cross(dFdx(seabed),dFdy(seabed))).y);
       float exposed=1.0-smoothstep(0.73,0.96,slope+sediment*0.07);
-      diffuseColor.rgb=mix(rock,sand,shallowShelf*(1.0-exposed))*((0.85+ripple*0.092+strata*0.045)+grains*0.085);
-      float a=sin(p.x*0.72+p.y*0.22+seaTime*1.92+sin(p.y*0.41-seaTime)*1.6);
-      float b=sin(p.y*0.82-p.x*0.27-seaTime*1.64+sin(p.x*0.59+seaTime)*1.48);
-      float network=pow(1.0-min(1.0,min(abs(a+b*0.62),abs(b-a*0.75))),7.0);
-      diffuseColor.rgb+=vec3(0.34,0.44,0.29)*network*shallowShelf*(0.27+0.16*strata);`,
+      #ifdef USE_MAP
+        diffuseColor.rgb*=mix(vec3(.6,.69,.68),vec3(1.18,1.12,.94),shallowShelf*(1.-exposed))*(.97+.04*ripple+.07*sediment);
+      #else
+        diffuseColor.rgb=mix(rock,sand,shallowShelf*(1.-exposed))*(.90+ripple*.075+strata*.035+grains*.07);
+      #endif`,
       );
   };
-  return new THREE.Mesh(geometry, material);
+  const floor = new THREE.Mesh(geometry, material);
+  floor.receiveShadow = true;
+  return floor;
 }
 
 function kelpGeometry(grass: boolean) {
@@ -118,21 +197,33 @@ function kelpGeometry(grass: boolean) {
   const tint = new THREE.Color();
 
   // Each ribbon has a raised midrib and a curled, tapered edge.
-  function ribbon(y: number, height: number, spread: number, width: number, angle: number, phase: number) {
+  function ribbon(
+    y: number,
+    height: number,
+    spread: number,
+    width: number,
+    angle: number,
+    phase: number,
+    leaf = false,
+  ) {
     const origin = vertices.length / 3;
     const steps = grass ? 7 : 13;
     const sx = Math.cos(angle),
       sz = Math.sin(angle);
     for (let step = 0; step <= steps; step++) {
       const t = step / steps;
-      const w = width * Math.max(0.015, Math.sin(Math.PI * t) ** 0.75);
-      const drift = spread * (t * t * 0.64 + t * 0.36);
-      const fold = 0.1 * Math.sin(t * 13.0 + phase) * Math.sin(t * Math.PI);
+      const w =
+        width * Math.max(0.014, Math.sin(Math.PI * t) ** 0.65) * (1 + 0.14 * Math.sin(t * 31 + phase));
+      const drift = spread * (t * t * 0.42 + t * 0.58);
+      const fold = (leaf ? 0.026 : 0.055) * Math.sin(t * 12.0 + phase) * Math.sin(t * Math.PI);
       for (const edge of [-1, 0, 1]) {
         vertices.push(
-          sx * drift - sz * w * edge,
-          y + t * height + fold * edge + (edge === 0 ? 0.023 : 0),
-          sz * drift + sx * w * edge,
+          (leaf ? 0.14 * y * y : 0) + sx * drift - sz * w * edge,
+          y +
+            (leaf ? height * (0.53 * Math.sin(t * Math.PI) + 0.38 * t) : t * height) +
+            fold * edge +
+            (edge === 0 ? 0.003 : 0),
+          (leaf ? 0.06 * y : 0) + sz * drift + sx * w * edge,
         );
         tint.copy(baseColor).lerp(tipColor, 0.15 + t * 0.68 + (edge === 0 ? 0.13 : 0));
         colors.push(tint.r, tint.g, tint.b);
@@ -146,9 +237,31 @@ function kelpGeometry(grass: boolean) {
   }
 
   if (!grass) {
-    ribbon(0, 1.03, 0.12, 0.037, 0.5, 2);
-    for (let i = 0; i < 7; i++)
-      ribbon(0.14 + i * 0.105, 0.24 + seed(i) * 0.2, 0.23 + seed(i + 1) * 0.31, 0.085, i * 2.39, i * 0.7);
+    // A continuous stipe keeps the laminae attached even in a strong current.
+    const origin = vertices.length / 3;
+    for (let i = 0; i <= 14; i++)
+      for (let j = 0; j < 6; j++) {
+        const t = i / 14,
+          a = (j * TAU) / 6,
+          r = 0.024 * (1 - t * 0.68);
+        vertices.push(0.14 * t * t + r * Math.cos(a), t, 0.06 * t + r * Math.sin(a));
+        colors.push(0.18, 0.22, 0.065);
+        if (i) {
+          const a0 = origin + (i - 1) * 6 + j,
+            b0 = origin + (i - 1) * 6 + ((j + 1) % 6);
+          faces.push(a0, a0 + 6, b0, b0, a0 + 6, b0 + 6);
+        }
+      }
+    for (let i = 0; i < 13; i++)
+      ribbon(
+        0.1 + i * 0.064,
+        0.13 + seed(i) * 0.12,
+        0.43 + seed(i + 1) * 0.71,
+        0.072 + seed(i + 3) * 0.032,
+        i * 2.39,
+        i * 0.7,
+        true,
+      );
   } else {
     for (let i = 0; i < 7; i++)
       ribbon(0, 0.56 + seed(i + 8) * 0.44, 0.22 + seed(i + 2) * 0.57, 0.07, i * 2.39, i);
@@ -190,20 +303,22 @@ function plants(clock: { value: number }, grass: boolean) {
     const key = i * 19 + (grass ? 13 : 11);
     const near = i < patch.count * 0.62;
     const side = i % 2 === 0 ? -1 : 1;
-    const z = near ? 1 + seed(key + 9) * 135 : (seed(key + 10) - 0.36) * 320;
+    const z = near ? 1 + seed(key + 9) * 135 : (seed(key + 10) - 0.5) * 407;
     const bank = 14 + 4 * Math.sin(z * 0.14) + seed(Math.floor(z / 12) + 2) * 9;
     const x = near
       ? side * (bank + seed(key + 12) ** 1.72 * (grass ? 47 : 31))
       : (seed(key + 11) * 2 - 1) * 179;
-    const height = grass ? 0.43 + seed(key + 7) * 1.25 : 2.1 + seed(key + 7) ** 1.2 * 18;
-    const bed = expeditionSeafloor(x, z);
-    place.position.set(x, bed - 0.35, z);
+    const bed = reefBed(x, z);
+    const sunlit = 1 - THREE.MathUtils.smoothstep(-bed, 48, 138);
+    const height =
+      (grass ? 0.53 + seed(key + 7) * 1.6 : 3.1 + seed(key + 7) ** 1.15 * 20) * (0.13 + 0.87 * sunlit);
+    place.position.set(x, bed - 0.09, z);
     const width = grass ? 0.82 + seed(key + 11) * 1.0 : 1.15 + height * 0.237;
-    place.scale.set(width, height, width);
+    place.scale.set(width, Math.min(height, (-bed - 2.2) * 0.9), width);
     place.rotation.y = seed(key + 4) * TAU;
     place.updateMatrix();
     patch.setMatrixAt(i, place.matrix);
-    tint.setHSL(0.21 + seed(key + 5) * 0.09, 0.23 + seed(key + 3) * 0.25, 0.5 + seed(key + 6) * 0.32);
+    tint.setRGB(0.76 + seed(key + 5) * 0.24, 0.79 + seed(key + 3) * 0.19, 0.62 + seed(key + 6) * 0.22);
     patch.setColorAt(i, tint);
   }
   return patch;
@@ -264,11 +379,27 @@ function reef() {
     rockVertices.setXYZ(i, x * shape, y * shape, z * shape);
   }
   stoneGeometry.computeVertexNormals();
-  const rocks = new THREE.InstancedMesh(
-    stoneGeometry,
-    new THREE.MeshStandardMaterial({ roughness: 0.91 }),
-    168,
-  );
+  // Continuous spherical UVs for the scan; the seam is split before normal mapping.
+  const texturedStone = stoneGeometry.toNonIndexed();
+  stoneGeometry.dispose();
+  const sp = texturedStone.attributes.position,
+    uv = new Float32Array(sp.count * 2);
+  for (let i = 0; i < sp.count; i += 3) {
+    for (let j = i; j < i + 3; j++) {
+      const x = sp.getX(j),
+        y = sp.getY(j),
+        z = sp.getZ(j);
+      uv[j * 2] = 0.5 + Math.atan2(z, x) / TAU;
+      uv[j * 2 + 1] = 0.5 + Math.asin(y / Math.hypot(x, y, z)) / Math.PI;
+    }
+    const u = [uv[i * 2], uv[i * 2 + 2], uv[i * 2 + 4]];
+    if (Math.max(...u) - Math.min(...u) > 0.5)
+      for (let j = i; j < i + 3; j++) if (uv[j * 2] < 0.5) uv[j * 2] += 1;
+  }
+  texturedStone.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const stonePaint = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+  stoneFinish(stonePaint, 'limestone', 2.4, 0.83);
+  const rocks = new THREE.InstancedMesh(texturedStone, stonePaint, 168);
 
   // Layered ridges give the coral colonies a rounded, ribbed silhouette.
   const coralGeometry = new THREE.SphereGeometry(1, 19, 12);
@@ -295,16 +426,16 @@ function reef() {
   for (let i = 0; i < rocks.count; i++) {
     const key = i * 25;
     const near = i < 116;
-    const z = near ? -6 + seed(key + 6) * 155 : (seed(key + 7) * 2 - 1) * 404;
+    const z = near ? -21 + seed(key + 6) * 172 : (seed(key + 7) * 2 - 1) * 433;
     const x = (i % 2 ? -1 : 1) * (7 + seed(key + 8) ** 1.8 * (near ? 68 : 366));
-    const y = expeditionSeafloor(x, z);
+    const y = reefBed(x, z);
     const size = 1.3 + seed(key + 9) ** 2 * (near ? 9.1 : 15.0);
     pose.position.set(x, y - 0.65, z);
     pose.rotation.set(0, seed(key + 4) * TAU, 0);
     pose.scale.set(size, Math.min(3.8, size * 0.53), size * (0.5 + seed(key + 1) * 0.59));
     pose.updateMatrix();
     rocks.setMatrixAt(i, pose.matrix);
-    color.setHSL(0.19 + seed(key + 12) * 0.13, 0.07 + seed(key + 13) * 0.24, 0.22 + seed(key + 14) * 0.2);
+    color.setRGB(0.69 + seed(key + 12) * 0.29, 0.73 + seed(key + 13) * 0.25, 0.68 + seed(key + 14) * 0.22);
     rocks.setColorAt(i, color);
     if (i < corals.count) {
       const scale = 0.24 + seed(key + 15) ** 2 * 1.55;
@@ -316,13 +447,14 @@ function reef() {
     }
     if (i < fans.count) {
       const size = 0.65 + seed(key + 16) * 1.05;
-      pose.position.set(x + 2, expeditionSeafloor(x + 2, z - 3) - 0.25, z - 3);
+      pose.position.set(x + 2, reefBed(x + 2, z - 3) - 0.13, z - 3);
       pose.scale.setScalar(size);
       pose.updateMatrix();
       fans.setMatrixAt(i, pose.matrix);
       fans.setColorAt(i, color.set(i % 2 ? '#b87b45' : '#bc6451'));
     }
   }
+  rocks.castShadow = rocks.receiveShadow = corals.castShadow = true;
   group.add(rocks, corals, fans);
   return group;
 }
@@ -415,23 +547,34 @@ export class ExpeditionOcean {
   readonly scene = new THREE.Scene();
   private readonly tint = shallow.clone();
   private readonly fog = new THREE.FogExp2(shallow, 0.004);
-  private readonly sun = new THREE.DirectionalLight('#d1f2e4', 2.1);
-  private readonly ambient = new THREE.HemisphereLight('#95dbd7', '#355150', 1.55);
+  private readonly sun = new THREE.DirectionalLight('#fff0ce', 2.7);
+  private readonly ambient = new THREE.HemisphereLight('#b4dae2', '#364c54', 1.1);
   private readonly wildlife: OceanWildlife;
+  private readonly wake: PropWash;
+  private readonly sky = new THREE.Color('#a7dbe1');
+  private readonly background = shallow.clone();
 
   constructor(
     private readonly surfaceMaterial: THREE.ShaderMaterial,
     clock: { value: number },
     submarine: THREE.Group,
   ) {
-    this.scene.background = this.tint;
+    this.scene.background = this.background;
     this.scene.fog = this.fog;
-    const surface = new THREE.Mesh(
-      new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2),
-      surfaceMaterial,
-    );
+    const surface = new THREE.Mesh(oceanSheet(), surfaceMaterial);
     surface.position.y = -0.5;
+    surface.renderOrder = 0;
     this.sun.position.set(-35, 90, 30);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    Object.assign(this.sun.shadow.camera, { left: -68, right: 68, top: 68, bottom: -68, near: 1, far: 205 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sun.shadow.normalBias = 0.13;
+    this.sun.shadow.bias = -0.00035;
+    this.scene.add(this.sun.target);
+    submarine.traverse((part) => {
+      if (part instanceof THREE.Mesh) part.castShadow = part.receiveShadow = true;
+    });
     this.scene.add(
       surface,
       submarine,
@@ -443,18 +586,37 @@ export class ExpeditionOcean {
       reef(),
       sunShafts(clock),
       marineSnow(clock),
+      driftingJellies(clock),
     );
     this.wildlife = new OceanWildlife(this.scene, clock);
+    this.wake = new PropWash(clock);
+    this.scene.add(this.wake.points);
+    immerse(this.scene, clock, this.tint);
   }
 
-  update(time: number, cameraDepth: number): void {
+  update(
+    time: number,
+    cameraDepth: number,
+    submarine: THREE.Group,
+    speed: number,
+    dt: number,
+    ballast: number,
+  ): void {
     const depth = THREE.MathUtils.smoothstep(-cameraDepth, 28, 220);
     this.tint.copy(shallow).lerp(deep, depth);
+    this.background.copy(this.tint).lerp(this.sky, THREE.MathUtils.smoothstep(cameraDepth, -0.9, 0.1));
     this.fog.color.copy(this.tint);
     this.surfaceMaterial.uniforms.haze.value.copy(this.tint);
-    this.fog.density = 0.004 + depth * 0.0041;
-    this.sun.intensity = 2.1 - depth * 1.53;
-    this.ambient.intensity = 1.55 - depth * 0.74;
-    this.wildlife.update(time);
+    this.surfaceMaterial.uniforms.overReef.value = 1;
+    this.fog.density = 0.003 + depth * 0.0024;
+    this.sun.target.position.copy(submarine.position);
+    this.sun.position.copy(submarine.position);
+    this.sun.position.x -= 43;
+    this.sun.position.y += 86;
+    this.sun.position.z += 34;
+    this.sun.intensity = 2.7 - depth * 2.04;
+    this.ambient.intensity = 1.1 - depth * 0.53;
+    this.wildlife.update(time, submarine.position, dt);
+    this.wake.update(time, dt, submarine, speed, ballast);
   }
 }

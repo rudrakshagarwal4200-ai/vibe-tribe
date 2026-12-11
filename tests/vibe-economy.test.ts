@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DistrictServices } from '../client/district-services.ts';
 import { Accounts, profileForToken } from '../server/accounts.ts';
 import { Game } from '../server/game.ts';
 import { handleHttp } from '../server/http.ts';
 import { parseWorld, serializeWorld } from '../server/persistence.ts';
 import { HOUSES } from '../shared/map.ts';
 import { townNpcFor } from '../shared/town-life.ts';
-import type { EconomyClientMessage, EconomyServerMessage } from '../shared/vibe-economy.ts';
-import { STUDIO_CAR_RECIPE, STUDIO_COLORS, STUDIO_VEHICLE_RECIPES } from '../shared/vibe-studio.ts';
+import type { EconomyClientMessage, EconomyServerMessage, EconomyView } from '../shared/vibe-economy.ts';
+import {
+  STUDIO_CAR_RECIPE,
+  STUDIO_COLORS,
+  STUDIO_CRAFT_PARTS,
+  STUDIO_MATERIAL_PRICE,
+  STUDIO_PARTS,
+  STUDIO_VEHICLE_RECIPES,
+  type StudioClientMessage,
+  type StudioServerMessage,
+} from '../shared/vibe-studio.ts';
 
 const MONDAY = Date.UTC(2026, 11, 7);
 const account = (username: string) => ({
@@ -34,6 +44,84 @@ function fixture() {
   const view = (id: string) => game.economy.view(id)!;
   return { game, send, view, advance };
 }
+
+test('Market sends refreshed wallets after workshop purchases and a resident sale commits', () => {
+  const { game, send, advance } = fixture();
+  const seller = game.join('Market seller');
+  const { player: buyer } = game.join('Market buyer');
+  profileForToken(game, seller.token)!.account = account('market_seller');
+  game.doors.find(({ id }) => id === HOUSES[0].id)!.owner = seller.player.id;
+  const mayor = townNpcFor('mayor')!;
+  Object.assign(seller.player, mayor.position, { z: mayor.position.z + 1.4 });
+  assert.equal(send(seller.player.id, { type: 'economy', action: 'apply-seller-pass', revision: 0 })?.ok, true);
+
+  const updates = new Map<string, EconomyView>();
+  const studioResults: Extract<StudioServerMessage, { type: 'studio-result' }>[] = [];
+  game.onEvent = (event, target) => {
+    if (event.type === 'economy-state' && target) updates.set(target, event.economy);
+    if (event.type === 'studio-result') studioResults.push(event);
+  };
+  const market = (id: string, msg: StudioClientMessage) => {
+    const index = studioResults.length;
+    updates.clear();
+    advance();
+    game.handle(id, msg);
+    return studioResults.at(index);
+  };
+
+  const sellerBalance = 3000 - STUDIO_PARTS.engine.price;
+  assert.equal(market(seller.player.id, { type: 'studio', action: 'buy-parts', part: 'engine', quantity: 1 })?.ok, true);
+  assert.equal(updates.get(seller.player.id)?.balance, sellerBalance);
+  assert.equal(market(buyer.id, { type: 'studio', action: 'buy-guide', part: 'engine' })?.ok, true);
+  let buyerBalance = 3000 - STUDIO_CRAFT_PARTS.engine.guidePrice;
+  assert.equal(updates.get(buyer.id)?.balance, buyerBalance);
+  assert.equal(market(buyer.id, { type: 'studio', action: 'buy-material', quantity: 1 })?.ok, true);
+  buyerBalance -= STUDIO_MATERIAL_PRICE;
+  assert.equal(updates.get(buyer.id)?.balance, buyerBalance);
+
+  assert.equal(market(seller.player.id, {
+    type: 'studio', action: 'list-item', item: { kind: 'part', part: 'engine' }, price: 100, quantity: 1,
+  })?.ok, true);
+  const listing = game.studio.view(buyer.id).listings[0].id;
+  game.onHouseClaim = () => { throw new Error('simulated save failure'); };
+  const purchase = { type: 'studio', action: 'buy-listing', listing } as const;
+  assert.equal(market(buyer.id, purchase)?.ok, false);
+  assert.equal(updates.size, 0);
+  assert.equal(buyer.money, buyerBalance);
+  assert.equal(seller.player.money, sellerBalance);
+
+  game.onHouseClaim = () => { serializeWorld(game.exportWorld()); };
+  assert.equal(market(buyer.id, purchase)?.ok, true);
+  assert.equal(updates.get(buyer.id)?.balance, buyerBalance - 100);
+  assert.equal(updates.get(seller.player.id)?.balance, sellerBalance + 100);
+});
+
+test('live market and wallet updates leave the open Bank forms mounted', () => {
+  const { game, view } = fixture();
+  const initial = view(game.join('Bank visitor').player.id);
+  let replacements = 0;
+  const wallet = { textContent: '' };
+  const bank = {
+    dataset: {} as Record<string, string>,
+    set innerHTML(_html: string) { replacements++; },
+    querySelector: (selector: string) => selector === '[data-bank-balance]' ? wallet : null,
+  };
+  const root = {
+    addEventListener() {},
+    querySelector: (selector: string) => selector === '[data-economy-bank]' ? bank : null,
+    querySelectorAll: () => [],
+  } as unknown as HTMLElement;
+  const services = new DistrictServices(root, String);
+  const receive = (economy: EconomyView) => services.receive({ type: 'economy-state', economy });
+  receive(initial);
+  const [first, ...rest] = initial.products;
+  receive({ ...initial, products: [{ ...first, remaining: first.remaining - 1 }, ...rest] });
+  receive({ ...initial, balance: 3025 });
+  assert.equal(replacements, 1);
+  assert.equal(wallet.textContent, '$3,025');
+  receive({ ...initial, balance: 3025, revision: 1 });
+  assert.equal(replacements, 2);
+});
 
 test('weekly NPC stock is authoritative across buyers, rollover and checkpoint restore', () => {
   const { game, send, view, advance } = fixture();

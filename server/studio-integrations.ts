@@ -214,30 +214,43 @@ async function responseJson(response: Response, signal: AbortSignal, id?: number
   const reader = response.body?.getReader();
   if (!reader) throw new StudioError('The MCP service returned an empty response.');
   const decoder = new TextDecoder();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
   let text = '',
-    bytes = 0;
+    bytes = 0,
+    trailingCR = false;
+  const data: string[] = [];
+  signal.addEventListener('abort', cancel, { once: true });
   try {
+    if (signal.aborted) throw new StudioError('The operation timed out.');
     for (;;) {
       const chunk = await reader.read();
+      if (signal.aborted) throw new StudioError('The operation timed out.');
       if (chunk.done) break;
       bytes += chunk.value.length;
       if (bytes > 32_768) throw new StudioError('The MCP response is too large.');
-      text += decoder.decode(chunk.value, { stream: true });
-      const events = text.split(/\r?\n\r?\n/);
-      text = events.pop() ?? '';
-      for (const event of events) {
-        const data = event
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).trimStart())
-          .join('\n');
-        if (!data) continue;
-        const result: unknown = JSON.parse(data);
+      const decoded = decoder.decode(chunk.value, { stream: true });
+      if (!decoded) continue;
+      // A CRLF pair can arrive in two separate chunks.
+      text += trailingCR && decoded.startsWith('\n') ? decoded.slice(1) : decoded;
+      trailingCR = decoded.endsWith('\r');
+      const lines = text.split(/\r\n|[\r\n]/);
+      text = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line === 'data') data.push('');
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+        if (line || !data.length) continue;
+        const payload = data.join('\n');
+        data.length = 0;
+        if (!payload) continue;
+        const result: unknown = JSON.parse(payload);
         if (record(result) && result.id === id) return result;
       }
     }
   } finally {
-    void reader.cancel().catch(() => {});
+    signal.removeEventListener('abort', cancel);
+    cancel();
     reader.releaseLock();
   }
   throw new StudioError('The MCP service did not return an answer.');

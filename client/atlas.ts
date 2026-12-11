@@ -7,15 +7,15 @@ import {
   houseFor,
   type Building,
 } from '../shared/map.ts';
+import { BILLBOARD_SITES } from '../shared/billboards.ts';
 import { RUNWAYS, SKY_GARDENS } from '../shared/sky-district.ts';
 import { DISTRICT_EVENTS } from '../shared/district-events.ts';
 import { ISLAND_QUESTS, QUEST_ISLAND } from '../shared/quest-island.ts';
 import { BICYCLE_STANDS, GAS_STATIONS } from '../shared/roadside.ts';
 import { THEATER_SITE } from '../shared/theater.ts';
 import { BRAND_ROOMS, ISLAND_VENUES, BAZAAR_SHOPS } from '../shared/island-venues.ts';
-import type { Player } from '../shared/types.ts';
-import { SHOWCASE_PAD, onShowcase } from '../shared/showcase.ts';
-import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, createDistrictMap, mapHeading, mapPosition } from './district-map.ts';
+import { SHOWCASE_PAD, onShowcaseLevel } from '../shared/showcase.ts';
+import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, createDistrictMap, mapHeading, mapPosition, type MapPose } from './district-map.ts';
 
 const places = [
   ...BUILDINGS.map((building) => ({ ...building, name: buildingDisplayName(building) })),
@@ -31,6 +31,7 @@ const places = [
   { id: 'union-airfield', name: RUNWAYS[0].name, x: RUNWAYS[0].x, z: RUNWAYS[0].z, use: 'landmark' },
   { id: 'showcase-landing', name: 'Showcase shuttle', x: SHOWCASE_PAD.x, z: SHOWCASE_PAD.z, use: 'landmark' },
   { id: 'showcase-upper-landing', name: 'Shuttle to Union District', x: SHOWCASE_PAD.x, z: SHOWCASE_PAD.z, use: 'landmark', upper: true },
+  ...BILLBOARD_SITES.map((site) => ({ id: site.id, name: site.name + ' billboard', x: site.x, z: site.z, use: 'landmark', upper: site.base > 0, height: 7 })),
   ...ISLAND_VENUES.map((venue) => ({ ...venue, use: 'landmark' as const })),
   ...ROOMS.filter(room => room.name === 'Dental Clinic').map(room => ({
     id: 'dental-clinic', name: room.name, x: room.box.x, z: room.box.z, use: 'landmark',
@@ -41,6 +42,7 @@ const upstairs = (place: Place) => Boolean(place.upper || place.y);
 const pinPosition = (place: Place) => mapPosition(place.x, place.z,
   place.height ?? (place.floors ?? 0) * FLOOR_HEIGHT, upstairs(place));
 const category = (place: Place) => {
+  if (BILLBOARD_SITES.some(({ id }) => id === place.id)) return 'Billboards';
   if (houseFor(place.id)) return 'Residences';
   if (BRAND_ROOMS.some(({ id }) => id === place.id)) return 'Brand rooms';
   if (BAZAAR_SHOPS.some(({ id }) => id === place.id)) return 'Shops';
@@ -69,14 +71,16 @@ export class DistrictAtlas {
   private readonly scaleLabel: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly levels: HTMLButtonElement;
+  private readonly resizeObserver: ResizeObserver;
   private upperImage?: HTMLCanvasElement;
   private upper = false;
   private playerUpper?: boolean;
   private readonly pins = new Map<string, HTMLButtonElement>();
   private readonly rows = new Map<string, HTMLButtonElement>();
-  private player?: Player;
+  private player?: MapPose;
   private selected?: Place;
   private zoom = 1;
+  // Store pan as fractions of the fitted map size so resizing keeps the same center.
   private x = 0;
   private y = 0;
 
@@ -173,9 +177,7 @@ export class DistrictAtlas {
       const offset = offsets[event.key];
       if (offset) {
         event.preventDefault();
-        this.x += offset[0];
-        this.y += offset[1];
-        this.paint();
+        this.pan(...offset);
       } else if (['+', '=', '-', '0'].includes(event.key)) {
         event.preventDefault();
         this.setZoom(event.key === '0' ? 1 : this.zoom * (event.key === '-' ? 0.8 : 1.25));
@@ -183,11 +185,17 @@ export class DistrictAtlas {
     });
     this.enableDrag();
     this.setLevel(false);
+    this.resizeObserver = new ResizeObserver(() => this.paint());
+    this.resizeObserver.observe(this.layer);
   }
 
-  update(player: Player): void {
+  dispose(): void {
+    this.resizeObserver.disconnect();
+  }
+
+  update(player: MapPose): void {
     this.player = player;
-    const upper = onShowcase(player.x, player.y, player.z);
+    const upper = onShowcaseLevel(player.x, player.y, player.z);
     if (this.playerUpper !== upper) {
       this.playerUpper = upper;
       if (upper !== this.upper) this.setLevel(upper);
@@ -232,6 +240,14 @@ export class DistrictAtlas {
     this.updateMarker();
   }
 
+  locate(id: string): void {
+    const place = places.find((entry) => entry.id === id);
+    if (!place) return;
+    const upper = upstairs(place);
+    if (upper !== this.upper) this.setLevel(upper);
+    this.select(place);
+  }
+
   private select(place: Place): void {
     const previous = this.selected?.id;
     if (previous) {
@@ -242,10 +258,9 @@ export class DistrictAtlas {
     this.pins.get(place.id)?.setAttribute('aria-current', 'location');
     this.rows.get(place.id)?.setAttribute('aria-current', 'location');
     if (this.zoom > 1) {
-      const width = this.layer.offsetWidth * this.zoom;
       const point = pinPosition(place);
-      this.x = (0.5 - point.x) * width;
-      this.y = (0.5 - point.y) * this.layer.offsetHeight * this.zoom;
+      this.x = (0.5 - point.x) * this.zoom;
+      this.y = (0.5 - point.y) * this.zoom;
       this.paint();
     }
     this.updateDetail();
@@ -268,19 +283,24 @@ export class DistrictAtlas {
   private setZoom(value: number, cursorX = 0, cursorY = 0): void {
     const zoom = Math.min(3.5, Math.max(1, value));
     const ratio = zoom / this.zoom;
-    this.x = zoom === 1 ? 0 : cursorX - (cursorX - this.x) * ratio;
-    this.y = zoom === 1 ? 0 : cursorY - (cursorY - this.y) * ratio;
+    this.x = zoom === 1 ? 0 : this.x * ratio + cursorX / Math.max(1, this.layer.offsetWidth) * (1 - ratio);
+    this.y = zoom === 1 ? 0 : this.y * ratio + cursorY / Math.max(1, this.layer.offsetHeight) * (1 - ratio);
     this.zoom = zoom;
     this.paint();
   }
 
+  private pan(dx: number, dy: number): void {
+    this.x += dx / Math.max(1, this.layer.offsetWidth);
+    this.y += dy / Math.max(1, this.layer.offsetHeight);
+    this.paint();
+  }
+
   private paint(): void {
-    const width = this.layer.offsetWidth;
-    const limit = ((this.zoom - 1) * width) / 2;
+    const { offsetWidth: width, offsetHeight: height } = this.layer;
+    const limit = (this.zoom - 1) / 2;
     this.x = Math.max(-limit, Math.min(limit, this.x));
-    const verticalLimit = ((this.zoom - 1) * this.layer.offsetHeight) / 2;
-    this.y = Math.max(-verticalLimit, Math.min(verticalLimit, this.y));
-    this.layer.style.transform = 'translate3d(' + this.x + 'px,' + this.y + 'px,0) scale(' + this.zoom + ')';
+    this.y = Math.max(-limit, Math.min(limit, this.y));
+    this.layer.style.transform = 'translate3d(' + this.x * width + 'px,' + this.y * height + 'px,0) scale(' + this.zoom + ')';
     this.layer.style.setProperty('--pin-zoom', String(1 / this.zoom));
     this.panel.dataset.zoomed = String(this.zoom > 1);
     const metres = this.upper ? (this.zoom >= 2 ? 5 : 10) : this.zoom >= 2 ? 25 : 50;
@@ -297,11 +317,9 @@ export class DistrictAtlas {
     });
     this.panel.addEventListener('pointermove', (event) => {
       if (drag?.pointer !== event.pointerId) return;
-      this.x += event.clientX - drag.x;
-      this.y += event.clientY - drag.y;
+      this.pan(event.clientX - drag.x, event.clientY - drag.y);
       drag.x = event.clientX;
       drag.y = event.clientY;
-      this.paint();
     });
     this.panel.addEventListener('lostpointercapture', () => {
       drag = undefined;

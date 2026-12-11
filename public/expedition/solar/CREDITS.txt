@@ -1,0 +1,8 @@
+Planet textures: Solar System Scope (INOVE), https://www.solarsystemscope.com/textures/
+Licensed under Creative Commons Attribution 4.0 International:
+https://creativecommons.org/licenses/by/4.0/
+
+The source maps are the 2K Mercury, Venus atmosphere, Earth day, Earth night,
+Earth clouds, Moon, Mars, Jupiter, Saturn, Uranus and Neptune textures.
+Vibe Tribe resized them and converted them to WebP. Lighting, atmosphere,
+cloud motion and the depiction of the compressed solar system are by Vibe Tribe.

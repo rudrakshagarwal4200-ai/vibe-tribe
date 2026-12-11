@@ -3,10 +3,18 @@ import { BRIDGES, ISLAND_PATHS, RUNWAYS, WORLD_DECKS, WORLD_EXTENT } from '../sh
 import { THEATER_SITE } from '../shared/theater.ts';
 import { ARENA, BRAND_ROOMS, ISLAND_STREETS, MEETUP, BAZAAR_SHOPS, SHOWCASE } from '../shared/island-venues.ts';
 import { SHOWCASE_ISLAND, SHOWCASE_PAD } from '../shared/showcase.ts';
+import type { Vec3 } from '../shared/types.ts';
 
 export const MAP_RADIUS = WORLD_EXTENT + 12;
 export const SHOWCASE_MAP_RADIUS = 71;
 export const MAP_ASPECT = 135 / 106;
+
+export type MapPose = Vec3 & { yaw: number };
+
+export function playerMapPose({ x, y, z, yaw }: MapPose, roadHeading?: number): MapPose {
+  // Road vehicles face +Z at heading zero, while on-foot yaw zero faces -Z.
+  return { x, y, z, yaw: roadHeading === undefined ? yaw : roadHeading + Math.PI };
+}
 
 const angle = -0.14;
 const cosine = Math.cos(angle);

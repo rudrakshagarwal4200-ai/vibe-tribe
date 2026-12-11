@@ -12,8 +12,24 @@ import {
   type ShowcaseSlide,
 } from '../shared/island-venues.ts';
 import type { Vec3 } from '../shared/types.ts';
+import type { EconomyProductView } from '../shared/vibe-economy.ts';
 
 type State = Extract<IslandServerMessage, { type: 'island-state' }>;
+
+export function renderBazaarShop(
+  shop: (typeof BAZAAR_SHOPS)[number],
+  product: EconomyProductView | undefined,
+  safe: (value: unknown) => string,
+): string {
+  const canBuy = product && !product.owned && product.remaining > 0;
+  const label = !product ? 'Checking stock…' : product.owned ? 'In your collection'
+    : product.remaining > 0 ? `Buy · $${product.price}` : 'Sold out this week';
+  return `<section class="studio-box"><h2>${safe(shop.name)}</h2><p>${safe(shop.category)}</p>
+    <h3><span class="venue-swatch" style="--swatch:${shop.color}"></span>${safe(shop.item)}</h3>
+    ${shop.id === 'threads' || shop.id === 'accessories' ? `<button data-venue="try-on" data-value="${shop.id}">Try on</button><img class="wardrobe-preview" data-wardrobe-preview alt="Your avatar wearing the item" hidden>` : ''}
+    <button data-venue="purchase" data-value="${shop.id}"${canBuy ? '' : ' disabled'}>${label}</button>
+    ${product?.owned && shop.id === 'housewares' ? '<button data-venue="add-decor">Add to my room draft</button>' : ''}</section>`;
+}
 
 export class VenueControls {
   site = '';
@@ -46,6 +62,7 @@ export class VenueControls {
       const { venue, value } = button.dataset;
       if (venue === 'media') {
         this.allowMedia = !this.allowMedia;
+        if (!this.allowMedia) this.stopMedia();
         this.slideKey = '';
         button.setAttribute('aria-pressed', String(this.allowMedia));
         button.textContent = this.allowMedia ? 'Stop playlist for me' : 'Play shared playlist';
@@ -144,7 +161,7 @@ export class VenueControls {
     this.draftName = '';
   }
 
-  render(admin: boolean, id: string | undefined, owned: boolean): string {
+  render(admin: boolean, id: string | undefined, product?: EconomyProductView): string {
     const safe = this.escape;
     const brand = BRAND_ROOMS.find(({ id }) => id === this.site);
     if (brand)
@@ -152,12 +169,7 @@ export class VenueControls {
       <a class="studio-link" href="${safe(brand.url)}" target="_blank" rel="noopener noreferrer">Open ${safe(brand.name)} ↗</a>
       <a class="studio-link" href="/profile.html?room=${encodeURIComponent(brand.id)}" target="_blank" rel="noopener">Room profile ↗</a></section>`;
     const shop = BAZAAR_SHOPS.find(({ id }) => id === this.site);
-    if (shop)
-      return `<section class="studio-box"><h2>${safe(shop.name)}</h2><p>${safe(shop.category)}</p>
-      <h3><span class="venue-swatch" style="--swatch:${shop.color}"></span>${safe(shop.item)}</h3>
-      ${shop.id === 'threads' || shop.id === 'accessories' ? `<button data-venue="try-on" data-value="${shop.id}">Try on</button><img class="wardrobe-preview" data-wardrobe-preview alt="Your avatar wearing the item" hidden>` : ''}
-      <button data-venue="purchase" data-value="${shop.id}"${owned ? ' disabled' : ''}>${owned ? 'In your collection' : `Buy · $${shop.price}`}</button>
-      ${owned && shop.id === 'housewares' ? '<button data-venue="add-decor">Add to my room draft</button>' : ''}</section>`;
+    if (shop) return renderBazaarShop(shop, product, safe);
     if (this.site === SHOWCASE.id)
       return `<section class="studio-box"><h2>Brand Showcase</h2>
       <p>The plaza screen rotates through the ten brand rooms. Shared playlists run on the same schedule for visitors.</p>
@@ -269,7 +281,10 @@ export class VenueControls {
     media.volume = 0.35;
     media.onloadedmetadata = () => {
       if (this.media !== media) return;
-      if (Number.isFinite(media.duration) && elapsed < media.duration) media.currentTime = elapsed;
+      if (Number.isFinite(media.duration)) {
+        media.currentTime = Math.min(elapsed, media.duration);
+        if (elapsed >= media.duration) return;
+      }
       void media.play().catch(() => {
         if (this.media !== media) return;
         this.notice('Media playback is unavailable. Check the link or browser playback permission.');

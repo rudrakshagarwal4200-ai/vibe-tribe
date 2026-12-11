@@ -282,10 +282,29 @@ export function addHouseExterior(city: City, b: Building, number: number, name: 
         const y = base + (floor === 0 ? 1.80 : 1.67);
         const windowWidth = Math.min(1.45, bayWidth * 0.5);
         const warm = (floor * 3 + bay + number + Math.round(yaw)) % 5 < 2;
-        face(arch(windowWidth + 0.19, 1.64, 0.36), TIMBER, u, y, 0.10);
-        face(arch(windowWidth, 1.46, 0.29), warm ? 'house-window-lit' : 'house-window', u, y + 0.01, 0.126);
-        faceBox(u, y - 0.03, 0.154, 0.074, 1.44, 0.059, TIMBER);
-        faceBox(u, y + 0.08, 0.154, windowWidth, 0.064, 0.059, TIMBER);
+        // Individual houses get casements, paired lights, sash windows or a
+        // segmental arch. The same street palette and wall planes serve all four.
+        const pane = warm ? 'house-window-lit' : 'house-window';
+        if (ridgeStyle === 0 || ridgeStyle === 2) {
+          const cap = ridgeStyle === 0 ? .36 : .16;
+          face(arch(windowWidth + .19,1.64,cap),TIMBER,u,y,.10);
+          face(arch(windowWidth,1.46,cap*.82),pane,u,y+.01,.126);
+          faceBox(u,y-.03,.154,.074,1.44,.059,TIMBER);
+          faceBox(u,y+(ridgeStyle===0?.08:.38),.154,windowWidth,.064,.059,TIMBER);
+        } else if (ridgeStyle === 1) {
+          for (const s of [-1,1]) {
+            const mid=u+s*windowWidth*.256, span=windowWidth*.47;
+            face(arch(span+.15,1.61,.26),TIMBER,mid,y,.10);
+            face(arch(span,1.43,.20),pane,mid,y+.012,.13);
+            faceBox(mid,y+.12,.154,span,.061,.056,TIMBER);
+          }
+        } else {
+          faceBox(u,y,.102,windowWidth+.19,1.60,.06,TIMBER);
+          face(new THREE.PlaneGeometry(windowWidth,1.41),pane,u,y+.015,.140);
+          faceBox(u,y-.02,.174,windowWidth,.10,.062,TIMBER);
+          for (const s of [-1,1])
+            faceBox(u+s*windowWidth/6,y+.33,.162,.047,.67,.049,TIMBER);
+        }
         faceBox(u, y - 0.85, 0.17, windowWidth + 0.33, 0.13, 0.38, finish.stone);
         const shutterWidth = Math.min(0.44, bayWidth * 0.135);
         for (const edge of [-1, 1]) {
@@ -300,6 +319,16 @@ export function addHouseExterior(city: City, b: Building, number: number, name: 
       }
     }
     faceBox(0, eave - 0.11, 0.138, width + 0.20, 0.31, 0.30, TIMBER);
+    if (!side) {
+      // Gutter and downpipe stay close to the existing shell. All pieces share
+      // the district metal material and cost no extra material draw calls.
+      face(new THREE.CylinderGeometry(.069,.069,width+.27,8).rotateZ(Math.PI/2),
+        'metal',0,eave-.22,.29);
+      const down=(number%2?1:-1)*(width/2-.38);
+      face(new THREE.CylinderGeometry(.058,.058,eave-.61,8),'metal',down,(eave-.61)/2+.27,.24);
+      for(let collar=.62;collar<eave-.45;collar+=2.12)
+        faceBox(down,collar,.23,.20,.063,.16,finish.stone);
+    }
     if (side) {
       const wall = polygon([[-halfDepth, 0, 0], [halfDepth, 0, 0], [0, rise, 0]], [0, 1, 2]);
       face(wall, finish.wall, 0, eave, 0.023);

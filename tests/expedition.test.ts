@@ -5,15 +5,17 @@ import { profileForToken } from '../server/accounts.ts';
 import { Expedition } from '../server/expedition.ts';
 import { Game } from '../server/game.ts';
 import { parseWorld, serializeWorld } from '../server/persistence.ts';
-import { PLAYER_HEIGHT, PLAYER_RADIUS } from '../shared/catalog.ts';
+import { PLAYER_HEIGHT, PLAYER_RADIUS, TICK_RATE } from '../shared/catalog.ts';
 import {
   EXPEDITION_BOARDING,
   EXPEDITION_CAPACITY,
+  EXPEDITION_CONSOLE_DESK,
   EXPEDITION_DEPARTURE_MS,
   EXPEDITION_DIVE_MS,
   EXPEDITION_HATCH,
   EXPEDITION_HULL_CLEARANCE,
   EXPEDITION_PILOT,
+  EXPEDITION_PORTS,
   EXPEDITION_RETURN_MS,
   EXPEDITION_SEATS,
   EXPEDITION_SPACE_BODIES,
@@ -21,11 +23,12 @@ import {
   EXPEDITION_TRAVEL,
   expeditionDiveMinimum,
   expeditionSeafloor,
+  expeditionSpaceDeparture,
   expeditionSpacePathClear,
   type ExpeditionClientMessage,
 } from '../shared/expedition.ts';
 import { BLOCKS } from '../shared/map.ts';
-import { overlaps } from '../shared/movement.ts';
+import { idleInput, overlaps } from '../shared/movement.ts';
 import { applyDelta, makeDelta } from '../shared/replication.ts';
 import type { Player, Vec3 } from '../shared/types.ts';
 
@@ -72,6 +75,79 @@ test('the orbital launch seals the dome, spools the boosters, climbs, then passe
   assert.ok(flight.flyby > 0);
   assert.equal(flight.handoff, 0);
   assert.equal(spaceLaunchProfile(1).handoff, 1);
+});
+
+test('all seven plotted approaches climb vertically before passing the planets with hull clearance', () => {
+  assert.equal(new Set(EXPEDITION_PORTS.map(port => port.id)).size, 7);
+  for (const port of EXPEDITION_PORTS) {
+    const start = expeditionSpaceDeparture(0, port.id);
+    const climb = expeditionSpaceDeparture(0.6, port.id);
+    assert.deepEqual([climb.x, climb.z], [start.x, start.z], port.name);
+    assert.ok(climb.y > start.y, port.name);
+    let previous = start;
+    for (let i = 1; i <= 120; i++) {
+      const next = expeditionSpaceDeparture(i / 120, port.id);
+      assert.ok(expeditionSpacePathClear(previous, next), port.name + ' approach, step ' + i);
+      previous = next;
+    }
+    const surfaceDistance = Math.hypot(previous.x - port.x, previous.y - port.y, previous.z - port.z) - port.radius;
+    assert.ok(surfaceDistance >= EXPEDITION_HULL_CLEARANCE && surfaceDistance < 60, port.name);
+    assert.equal(previous.speed, 0);
+  }
+});
+
+test('the standing console replicates a selected planet through launch, piloting and return', () => {
+  const { admin, control, move, send, step, view } = fixture();
+  const course = 'saturn';
+  const pilot = admin.player;
+  move(pilot, EXPEDITION_PILOT);
+  control(pilot, 'open-console');
+  send(pilot, { type: 'expedition', action: 'launch', destination: 'space', course });
+  assert.equal(view().phase, 'departing');
+  assert.equal(view().course, course);
+  assert.deepEqual(view().vessel, expeditionSpaceDeparture(0, course));
+  for (let i = 1; i <= 24; i++) {
+    step(EXPEDITION_DEPARTURE_MS.space / 24);
+    assert.deepEqual(view().vessel, expeditionSpaceDeparture(i / 24, course), 'course step ' + i);
+  }
+  assert.equal(view().phase, 'exploring');
+  assert.equal(view().course, course);
+  control(pilot, 'return');
+  step(EXPEDITION_RETURN_MS);
+  assert.equal(view().phase, 'docked');
+  assert.equal(view().course, undefined);
+});
+
+test('the standing console stops a walking admin at the visible desk and releases them in place', () => {
+  const { game, admin, view, control, step } = fixture();
+  const player = admin.player;
+  let seq = 0;
+  const stride = (yaw: number, forward = 1) => {
+    game.handle(player.id, { type: 'input', input: { ...idleInput(), seq: ++seq, yaw, forward } });
+    step(1000 / TICK_RATE);
+  };
+  const walkTo = (x: number, z: number) => {
+    const gap = () => Math.hypot(player.x - x, player.z - z);
+    for (let tick = 0; tick < 240 && gap() > 0.16; tick++) stride(Math.atan2(player.x - x, player.z - z));
+    assert.ok(gap() <= 0.16, `Walk to ${x}, ${z} stopped at ${player.x}, ${player.z}`);
+  };
+  walkTo(3, 20);
+  walkTo(3, 4);
+  walkTo(EXPEDITION_PILOT.x, EXPEDITION_PILOT.z);
+  for (let tick = 0; tick < TICK_RATE; tick++) stride(0);
+  const deskFront = EXPEDITION_CONSOLE_DESK.z + EXPEDITION_CONSOLE_DESK.d / 2;
+  assert.ok(Math.abs(player.z - deskFront - PLAYER_RADIUS) < 0.01);
+  assert.equal(overlaps(player, EXPEDITION_CONSOLE_DESK, PLAYER_HEIGHT), false);
+  const position = () => [player.x, player.y, player.z];
+  const before = position();
+  control(player, 'open-console');
+  assert.equal(view().controller, player.id);
+  stride(0);
+  control(player, 'leave');
+  assert.equal(view().controller, null);
+  assert.deepEqual(position(), before);
+  for (let tick = 0; tick < TICK_RATE / 2; tick++) stride(0, -1);
+  assert.ok(player.z > before[2] + 1);
 });
 
 test('the standing console runs the sea trip and releases the admin in place before boarding the submarine', () => {

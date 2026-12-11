@@ -1,53 +1,67 @@
 import * as THREE from 'three';
-import { EXPEDITION_SPACE_BODIES } from '../shared/expedition.ts';
+import { EXPEDITION_MOON, EXPEDITION_SPACE_BODIES } from '../shared/expedition.ts';
+export { spaceLaunchProfile } from '../shared/expedition.ts';
 
 const TAU = Math.PI * 2;
 const ease = (value: number, from: number, to: number) => THREE.MathUtils.smoothstep(value, from, to);
 const point = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const seed = (n: number) => THREE.MathUtils.euclideanModulo(Math.sin(n * 78.233 + 7.13) * 43758.5453, 1);
 
-export function spaceLaunchProfile(progress: number) {
-  const ascent = ease(progress, 0.36, 0.64);
-  return {
-    shield: ease(progress, 0.055, 0.22),
-    boosters: ease(progress, 0.23, 0.36) * (1 - 0.55 * ease(progress, 0.61, 0.76)),
-    ascent,
-    wind: ease(progress, 0.36, 0.48) * (1 - ease(progress, 0.61, 0.665)),
-    orbit: ease(progress, 0.51, 0.66),
-    flyby: THREE.MathUtils.clamp((progress - 0.64) / 0.31, 0, 1),
-    handoff: ease(progress, 0.95, 1),
-  };
+// This is a tripod on the Earth–Moon baseline. Panning and optical zoom keep the ship readable
+// at interplanetary distances without changing the observer's position or towing the scenery.
+export const LUNAR_OBSERVER = point(EXPEDITION_MOON.x - 61, EXPEDITION_MOON.y + 55, EXPEDITION_MOON.z + 68);
+const pan = new THREE.Vector3(), axis = new THREE.Vector3(), landmark = new THREE.Vector3(), framing = new THREE.Vector3();
+
+export function lunarCamera(
+  camera: THREE.PerspectiveCamera,
+  ship: THREE.Vector3,
+  heading: number,
+  wide: number,
+) {
+  camera.position.copy(LUNAR_OBSERVER);
+  const distance = camera.position.distanceTo(ship);
+  axis.subVectors(ship,camera.position).normalize();
+  pan.set(ship.x+Math.sin(heading)*2,ship.y-wide*28,ship.z+Math.cos(heading)*2);
+  let frameHeight=25;
+  // A long lens alone can crop the destination out of an approach. Compose the near
+  // planet and the carrier together on the plane through the ship, from the same tripod.
+  for(const body of EXPEDITION_SPACE_BODIES) {
+    if(body.id==='earth'||body.id==='moon')continue;
+    landmark.set(body.x,body.y,body.z);
+    const dx=body.x-ship.x,dz=body.z-ship.z;
+    const forward=(dx*Math.sin(heading)+dz*Math.cos(heading))/Math.max(.01,Math.hypot(dx,dz));
+    const weight=(1-wide)*(1-ease(ship.distanceTo(landmark)-body.radius,55,150))*ease(forward,-.2,.55);
+    if(weight<.001)continue;
+    landmark.sub(camera.position);
+    const depth=landmark.dot(axis);
+    if(depth<1)continue;
+    framing.copy(landmark).multiplyScalar(distance/depth).add(camera.position).sub(ship);
+    const span=Math.min(63,framing.length());
+    framing.clampLength(0,52);pan.addScaledVector(framing,.37*weight);
+    frameHeight=Math.max(frameHeight,25+weight*(span*.90+Math.min(15,body.radius*distance/depth*.67)));
+  }
+  camera.lookAt(pan);
+  const height = (frameHeight + wide * 147) / Math.min(1, camera.aspect);
+  const fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan2(height / 2, distance)), 1.8, 72);
+  if (Math.abs(camera.fov - fov) > 0.008) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
 }
 
-const districtPath = new THREE.CatmullRomCurve3([
-  point(72, 119, 320),
-  point(88, 58, 196),
-  point(72, 69, 32),
-  point(-103, 70, -133),
-  point(-155, 65, -257),
-  point(-252, 50, -409),
-  point(-266, 46, -552),
-  point(-147, 83, -599),
-  point(81, 113, -464),
-  point(275, 94, -394),
-  point(378, 90, -345),
-  point(333, 88, -181),
-  point(181, 78, -40),
-  point(0, 72, 0),
-]);
-
-export function orbitCamera(
-  progress: number,
-  location: THREE.Vector3,
-  eye: THREE.Vector3,
-  focus: THREE.Vector3,
-): void {
-  districtPath.getPointAt(progress, location);
-  const direction = districtPath.getTangentAt(progress);
-  direction.y = 0;
-  direction.normalize();
-  eye.set(-direction.x * 505 - direction.z * 218, 124, -direction.z * 505 + direction.x * 218);
-  focus.set(direction.x * 54, -7, direction.z * 54);
+// If a pilot flies behind a world, the lunar observer stays put. A transponder marks the ship
+// until it is in direct sight again.
+const sight = new THREE.Vector3(),
+  near = new THREE.Vector3();
+export function occulted(ship: THREE.Vector3) {
+  sight.subVectors(ship, LUNAR_OBSERVER);
+  const length = sight.length();
+  sight.multiplyScalar(1 / Math.max(0.001, length));
+  return EXPEDITION_SPACE_BODIES.some((body) => {
+    near.set(body.x, body.y, body.z).sub(LUNAR_OBSERVER);
+    const along = near.dot(sight);
+    return along > 0 && along < length && near.addScaledVector(sight, -along).lengthSq() < body.radius ** 2;
+  });
 }
 
 const noise = `
@@ -104,81 +118,91 @@ const skyMaterial = () =>
   });
 
 const bodyColors = [
-  '#9a8c83',
-  '#ddae78',
-  '#2960ac',
-  '#bd6237',
-  '#ca9f7e',
-  '#e9c897',
-  '#7fbbc0',
-  '#456db0',
-  '#ffa94c',
+  '#a69c8f',
+  '#dfbd8a',
+  '#356eae',
+  '#c47851',
+  '#cdab88',
+  '#d0b893',
+  '#98c6c6',
+  '#5075ad',
+  '#ffb554',
+  '#080810',
+  '#aba99e',
 ];
-const sun = EXPEDITION_SPACE_BODIES.find(({ id }) => id === 'sun')!;
-
-function planetSurface(index: number): THREE.ShaderMaterial {
+const sun = EXPEDITION_SPACE_BODIES.find((body) => body.id === 'sun')!;
+function planetSurface(index: number) {
   const body = EXPEDITION_SPACE_BODIES[index];
   return new THREE.ShaderMaterial({
     uniforms: {
       base: { value: new THREE.Color(bodyColors[index]) },
-      sunDirection: { value: point(sun.x - body.x, sun.y - body.y, sun.z - body.z).normalize() },
-      kind: { value: index === 8 ? 3 : index === 2 ? 2 : index >= 4 ? 1 : 0 },
+      day: { value: null },
+      hasMap: { value: 0 },
+      night: { value: null },
+      hasNight: { value: 0 },
       phase: { value: index * 17.9 },
+      kind: {
+        value: body.id === 'sun' ? 3 : body.id === 'earth' ? 2 : body.id === 'moon' || index < 4 ? 0 : 1,
+      },
+      sunDirection: { value: point(sun.x - body.x, sun.y - body.y, sun.z - body.z).normalize() },
     },
-    vertexShader: `
-      varying vec3 sphere, worldNormal, worldPosition;
-      void main() {
-        sphere=normalize(position);
-        worldNormal=normalize(mat3(modelMatrix)*normal);
-        vec4 world=modelMatrix*vec4(position,1.0);
-        worldPosition=world.xyz;
-        gl_Position=projectionMatrix*viewMatrix*world;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 base, sunDirection;
-      uniform int kind;
-      uniform float phase;
-      varying vec3 sphere, worldNormal, worldPosition;
-      ${noise}
-      void main() {
-        vec3 n=normalize(sphere), worldN=normalize(worldNormal);
-        vec3 p=n*5.0+phase;
-        float land=noise(p)*0.60+noise(p*2.07)*0.26+noise(p*4.15)*0.14;
-        float detail=noise(p*22.7);
-        vec3 surface=base*(0.57+land*0.57+detail*0.18);
-        if (kind==2) {
-          float continents=smoothstep(0.54,0.59,land+noise(n*2.4)*0.14);
-          float coast=smoothstep(0.50,0.55,land);
-          vec3 ocean=mix(base*0.40,base*1.8,coast);
-          vec3 ground=mix(vec3(0.085,0.17,0.08),vec3(0.47,0.31,0.13),smoothstep(0.58,0.84,land));
-          surface=mix(ocean,ground,continents);
-          float clouds=smoothstep(0.53,0.80,noise(p*vec3(2.3,4.9,2.3))+detail*0.18);
-          float ice=smoothstep(0.89,0.99,abs(n.y)+land*0.061);
-          surface=mix(surface,vec3(0.65,0.78,0.87),max(ice,clouds*0.68));
-        } else if (kind==1) {
-          float bands=sin(n.y*46.0+land*4.7+sin(n.y*11.0)*1.3);
-          float streaks=noise(vec3(n.x*4.0,n.y*65.0,n.z*4.0)+phase);
-          surface=base*(0.51+0.26*bands+0.43*streaks+land*0.22);
-          if (phase<80.0) {
-            float storm=1.0-smoothstep(0.08,0.18,length((n-vec3(0.59,-0.27,0.76))*vec3(1.0,1.8,1.0)));
-            surface=mix(surface,base*vec3(1.13,0.48,0.32),storm*0.75);
-          }
-        } else if (kind==3) {
-          surface=base*vec3(2.8,1.5,0.68)*(0.62+land*0.95+detail*0.16);
-        }
-        float light=dot(worldN,sunDirection);
-        float darkSide=smoothstep(-0.33,0.83,light);
-        float rim=pow(1.0-max(0.0,dot(worldN,normalize(cameraPosition-worldPosition))),4.1);
-        vec3 atmosphere=kind==2 ? vec3(0.065,0.29,0.80) : base*0.56;
-        vec3 color=surface*(0.12+darkSide*1.55)+rim*atmosphere*smoothstep(-0.33,0.62,light);
-        if (kind==3) color=surface+base*0.32*rim;
-        gl_FragColor=vec4(color,1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
+    vertexShader: [
+      'varying vec2 st; varying vec3 localN,worldN,worldP;',
+      'void main(){st=uv;localN=normal;worldN=normalize(mat3(modelMatrix)*normal);',
+      'vec4 w=modelMatrix*vec4(position,1.0);worldP=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+    ].join('\n'),
+    fragmentShader: [
+      'uniform sampler2D day,night;uniform float hasMap,hasNight,phase;uniform int kind;uniform vec3 sunDirection,base;',
+      'varying vec2 st; varying vec3 localN,worldN,worldP;',
+      noise,
+      'void main(){vec3 p=normalize(localN), n=normalize(worldN), eye=normalize(cameraPosition-worldP);',
+      'float v=noise(p*8.+phase)*.62+noise(p*24.+phase)*.28+noise(p*66.)*.1;',
+      'float ndl=dot(n,sunDirection),rim=pow(1.-max(dot(n,eye),0.),3.4);',
+      'vec3 albedo=base*(.58+.75*v);',
+      'if(kind==1)albedo*=.92+.16*sin(42.*p.y+v*4.);',
+      'if(kind==2)albedo=mix(vec3(.025,.09,.2),vec3(.14,.23,.11),smoothstep(.53,.58,v));',
+      'if(hasMap>.5)albedo=texture2D(day,st).rgb;',
+      'float sunlight=smoothstep(-.14,.66,ndl); vec3 c=albedo*(vec3(.14,.17,.24)+vec3(1.28,1.20,1.07)*sunlight);',
+      'if(kind==2){c+=vec3(.08,.28,.62)*rim*(.20+.8*smoothstep(-.22,.58,ndl));',
+      'if(hasNight>.5)c+=texture2D(night,st).rgb*(1.-smoothstep(-.28,.13,ndl))*.98;}',
+      'if(kind==1)c+=albedo*.20*rim;',
+      'if(kind==3)c=base*vec3(3.8,2.0,.9)*(.66+v);gl_FragColor=vec4(c,1.);',
+      '#include <tonemapping_fragment>',
+      '#include <colorspace_fragment>',
+      '}',
+    ].join('\n'),
   });
+}
+
+function earthShell(radius: number, clouds: boolean) {
+  return new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 64, 40),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: clouds ? THREE.FrontSide : THREE.BackSide,
+      blending: clouds ? THREE.NormalBlending : THREE.AdditiveBlending,
+      uniforms: {
+        map: { value: null },
+        ready: { value: 0 },
+        lightDir: { value: point(0.08, 0.02, -1).normalize() },
+      },
+      vertexShader: [
+        'varying vec3 n,w; varying vec2 st; void main(){st=uv;n=normalize(mat3(modelMatrix)*normal);',
+        'vec4 v=modelMatrix*vec4(position,1.);w=v.xyz;gl_Position=projectionMatrix*viewMatrix*v;}',
+      ].join('\n'),
+      fragmentShader: [
+        'varying vec3 n,w;varying vec2 st;uniform sampler2D map;uniform float ready;uniform vec3 lightDir;',
+        'void main(){vec3 norm=normalize(n);float day=smoothstep(-.25,.86,dot(norm,lightDir));',
+        clouds
+          ? 'float cover=ready>.5?texture2D(map,st).r:0.;gl_FragColor=vec4(mix(vec3(.16,.21,.29),vec3(.96,.99,1.),day),smoothstep(.03,.91,cover)*.82);'
+          : 'float limb=pow(clamp(1.+dot(norm,normalize(cameraPosition-w)),0.,1.),15.);gl_FragColor=vec4(vec3(.09,.40,.98),limb*(.2+day*.45));',
+        '#include <tonemapping_fragment>',
+        '#include <colorspace_fragment>',
+        '}',
+      ].join('\n'),
+    }),
+  );
 }
 
 function rings(outer: number, inner: number, color: string, falloff: number) {
@@ -251,16 +275,34 @@ function starField() {
 }
 
 function asteroidBelt() {
+  const stone = new THREE.IcosahedronGeometry(1, 3);
+  const pos = stone.attributes.position;
+  const color: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i),
+      y = pos.getY(i),
+      z = pos.getZ(i);
+    const rough =
+      0.5 * Math.sin(8 * x + 5 * z) * Math.cos(7 * y) +
+      0.26 * Math.cos(15 * z + 3 * x) +
+      0.14 * Math.sin(29 * y - 7 * x);
+    const radius = 0.93 + rough * 0.23;
+    pos.setXYZ(i, x * radius, y * radius, z * radius);
+    const c = 0.45 + 0.25 * rough;
+    color.push(c, c * 0.89, c * 0.78);
+  }
+  stone.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  stone.computeVertexNormals();
   const rocks = new THREE.InstancedMesh(
-    new THREE.IcosahedronGeometry(1, 1),
-    new THREE.MeshStandardMaterial({ color: '#696377', flatShading: true, roughness: 0.9, fog: false }),
+    stone,
+    new THREE.MeshStandardMaterial({ color: '#6d625c', vertexColors: true, roughness: 0.97, fog: false }),
     161,
   );
   const pose = new THREE.Object3D();
   for (let i = 0; i < rocks.count; i++) {
     const angle = -2.82 + seed(i * 30 + 0.3) * 3.0;
     const radius = 1180 + seed(i * 39 + 2) * 160;
-    const size = 0.85 + seed(i * 13 + 0.7) ** 3 * 24;
+    const size = 0.55 + seed(i * 13 + 0.7) ** 3 * 6.7;
     pose.position.set(Math.cos(angle) * radius, (seed(i * 15) - 0.5) * 190 - 17, Math.sin(angle) * radius);
     pose.scale.set(size * 0.9, size * 0.63, size * (0.66 + seed(i) * 0.56));
     pose.rotation.set(i * 2, i * 0.93, i * 1.1);
@@ -275,6 +317,8 @@ export class OrbitalEnvironment {
   private readonly stars = starField();
   private readonly bodies = new THREE.Group();
   private readonly planets: THREE.Mesh[] = [];
+  private loaded = false;
+  private cloudLayer?: ReturnType<typeof earthShell>;
 
   constructor() {
     this.backdrop.renderOrder = -20;
@@ -292,6 +336,13 @@ export class OrbitalEnvironment {
       planet.position.set(x, y, z);
       this.planets.push(planet);
       this.bodies.add(planet);
+      if (id === 'earth') {
+        this.cloudLayer = earthShell(radius * 1.009, true);
+        const air = earthShell(radius * 1.043, false);
+        this.cloudLayer.position.copy(planet.position);
+        air.position.copy(planet.position);
+        this.bodies.add(this.cloudLayer, air);
+      }
       if (id === 'saturn' || id === 'black-hole') {
         const saturn = id === 'saturn';
         const ring = rings(
@@ -314,6 +365,38 @@ export class OrbitalEnvironment {
     blend: number,
     district?: THREE.Vector3,
   ): void {
+    if (!this.loaded) {
+      this.loaded = true;
+      const loader = new THREE.TextureLoader();
+      const read = (
+        name: string,
+        material: THREE.ShaderMaterial,
+        sampler: string,
+        ready: string,
+        color: boolean,
+      ) => {
+        loader.load(
+          '/expedition/solar/' + name + '.webp',
+          (texture) => {
+            texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+            texture.wrapS = THREE.RepeatWrapping;
+            material.uniforms[sampler].value = texture;
+            material.uniforms[ready].value = 1;
+          },
+          undefined,
+          () => {
+            /* The procedural surface remains visible if a map is unavailable. */
+          },
+        );
+      };
+      EXPEDITION_SPACE_BODIES.forEach((body, i) => {
+        if (body.id === 'sun' || body.id === 'black-hole') return;
+        const material = this.planets[i].material as THREE.ShaderMaterial;
+        read(body.id, material, 'day', 'hasMap', true);
+        if (body.id === 'earth') read('earth-night', material, 'night', 'hasNight', true);
+      });
+      if (this.cloudLayer) read('clouds', this.cloudLayer.material, 'map', 'ready', false);
+    }
     if (this.backdrop.parent !== scene) scene.add(this.backdrop, this.stars, this.bodies);
     this.backdrop.visible = blend > 0;
     this.stars.visible = blend > 0.22;
@@ -327,8 +410,9 @@ export class OrbitalEnvironment {
     this.bodies.position.set(0, 0, 0);
     if (district) this.bodies.position.addScaledVector(district, -scale);
     this.planets.forEach((planet, index) => {
-      planet.rotation.y = (time * (0.012 + index * 0.002)) % TAU;
+      planet.rotation.y = (0.85 + time * (0.0025 + index * 0.0006)) % TAU;
     });
+    if (this.cloudLayer) this.cloudLayer.rotation.y = (0.9 + time * 0.0044) % TAU;
   }
 
   hide(): void {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
-  bridgeAt, BRIDGES, DECK_RIM_INSET, ISLAND_PATHS, MAINLAND, RUNWAYS, WORLD_DECKS, type SkyBridge, type WorldDeck,
+  bridgeAt, BRIDGES, DECK_RIM_INSET, ISLAND_PATHS, ISLANDS, MAINLAND, RUNWAYS, WORLD_DECKS,
+  type SkyBridge, type WorldDeck,
 } from '../shared/sky-district.ts';
 import type { City } from './world.ts';
 
@@ -9,9 +10,9 @@ export const DISTRICT_CLOUD_BANK = 'District cloud bank';
 
 const rockLayers = [
   { scale: 1, height: -0.019, color: '#627748' },
-  { scale: 0.98, height: -0.12, color: '#695d49' },
-  { scale: 0.87, height: -0.30, color: '#786d5d' },
-  { scale: 0.69, height: -0.54, color: '#675d57' },
+  { scale: 0.99, height: -0.12, color: '#a19983' },
+  { scale: 0.91, height: -0.30, color: '#88816d' },
+  { scale: 0.71, height: -0.54, color: '#70695c' },
   { scale: 0.43, height: -0.78, color: '#555366' },
   { scale: 0.14, height: -0.93, color: '#4b485b' },
   { scale: 0, height: -1, color: '#45435b' },
@@ -87,6 +88,44 @@ function edgeRail(city: City, deck: WorldDeck): void {
   }
 }
 
+const bridgeStops: Record<SkyBridge['id'], readonly [string, string]> = {
+  airport: ['NORTH', 'Terminals and air travel'],
+  garden: ['EAST', 'Lantern Reach and Meetup Commons'],
+  police: ['WEST', 'Union Cinema and Tournament Ring'],
+  prison: ['SOUTH', 'Bazaar and Southwatch services'],
+};
+
+function bridgeBoard(bridge: SkyBridge, inbound: boolean, finish: string): THREE.Mesh {
+  const [direction, detail] = bridgeStops[bridge.id];
+  const destination = inbound ? MAINLAND : ISLANDS.find(({ id }) => id === bridge.id)!;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#182e2b';
+  ctx.fillRect(0, 0, 512, 144);
+  ctx.fillStyle = finish;
+  ctx.fillRect(0, 0, 10, 144);
+  ctx.strokeStyle = '#bcae87';
+  ctx.strokeRect(12.5, 7.5, 492, 129);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#d4ba89';
+  ctx.font = '600 21px Barlow, sans-serif';
+  ctx.fillText(`${bridge.name.toUpperCase()}  ·  ${inbound ? 'CITY CENTRE' : direction}`, 29, 33, 444);
+  ctx.fillStyle = '#fff5dc';
+  ctx.font = '700 39px Barlow, sans-serif';
+  ctx.fillText(destination.name, 29, 74, 456);
+  ctx.fillStyle = '#d9dac6';
+  ctx.font = '500 24px Barlow, sans-serif';
+  ctx.fillText(inbound ? 'Union Square and City Hall' : detail, 29, 113, 452);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(
+    new THREE.PlaneGeometry(3.12, 0.88),
+    new THREE.MeshStandardMaterial({ map, roughness: 0.82, emissiveMap: map, emissive: '#d9dbc8', emissiveIntensity: 0.42 }),
+  );
+}
+
 function bridgeModel(city: City, bridge: SkyBridge): void {
   const length = bridge.end - bridge.start;
   const midpoint = (bridge.start + bridge.end) / 2;
@@ -98,10 +137,10 @@ function bridgeModel(city: City, bridge: SkyBridge): void {
   const finish = {
     airport: '#397b83', garden: '#726396', police: '#427087', prison: '#985f56',
   }[bridge.id];
-  const stone = '#a19681';
+  const stone = '#bdad95';
   // Place the deck structure below the exposed roadway and sidewalks.
   box(midpoint, -0.82, 0, length, 1.32, bridge.width, '#655b55');
-  box(midpoint, -0.07, 0, length, 0.24, 7.3, '#4b5658');
+  box(midpoint, -0.07, 0, length, 0.24, 7.3, 'coast-bridge-asphalt');
   for (let mark = bridge.start + 3; mark < bridge.end - 2; mark += 4.8)
     box(mark, 0.064, 0, 1.65, 0.025, 0.13, '#d2b988');
   for (const side of [-1, 1]) {
@@ -142,11 +181,20 @@ function bridgeModel(city: City, bridge: SkyBridge): void {
     const y = 3.8 + Math.sin(Math.PI * progress) * 4.4;
     box(along, y, 0, 0.22, 0.24, bridge.width - 0.22, finish);
   }
-  const mainlandApproach = bridge.start > 0 ? bridge.start + 3.7 : bridge.end - 3.7;
-  const place = point(mainlandApproach, 2.42, -bridge.width / 2 + 0.51);
-  const yaw = eastWest ? (bridge.start > 0 ? -Math.PI / 2 : Math.PI / 2) : bridge.start > 0 ? Math.PI : 0;
-  city.sign(bridge.name, place.x, place.y, place.z, 2.8, 0.46, '#35554c', yaw, '700 68px Georgia');
-  box(mainlandApproach, 1.2, -bridge.width / 2 + 0.31, 0.14, 2.4, 0.14, '#554237');
+  const outward = bridge.start > 0 ? 1 : -1;
+  for (const inbound of [false, true]) {
+    const travel = inbound ? -outward : outward;
+    const approach = travel > 0 ? bridge.start + 3.7 : bridge.end - 3.7;
+    // Mount on the rail with the entire board above pedestrian head height.
+    const rail = (eastWest ? travel : -travel) * (bridge.width / 2 - 0.12);
+    const boardCenter = rail - Math.sign(rail) * 1.06;
+    const board = bridgeBoard(bridge, inbound, finish);
+    board.position.copy(point(approach - travel * 0.046, 3.05, boardCenter));
+    board.rotation.y = eastWest ? -travel * Math.PI / 2 : travel > 0 ? Math.PI : 0;
+    city.scene.add(board);
+    box(approach, 3.05, boardCenter, 0.08, 0.91, 3.16, '#47493e');
+    box(approach, 1.77, rail, 0.14, 2.64, 0.14, '#554237');
+  }
   for (const [progress, side] of [[0.24, -1], [0.76, 1]]) {
     const lamp = point(bridge.start + length * progress, 0, side * (bridge.width / 2 - 0.12));
     city.pathLantern(lamp.x, lamp.z);
@@ -206,6 +254,9 @@ function cloudTexture(): THREE.CanvasTexture {
 
 export function addSkyDistrict(city: City): THREE.SpriteMaterial {
   const stone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const asphalt = city.material('asphalt').clone();
+  asphalt.vertexColors = false;
+  city.materials.set('coast-bridge-asphalt', asphalt);
   const hues = { airport: '#e7f8eb', garden: '#e5d8ff', police: '#dfedff', prison: '#ffe2c7' };
   for (const deck of WORLD_DECKS) {
     const rock = deck.id === 'mainland' ? stone : stone.clone();
@@ -231,7 +282,7 @@ export function addSkyDistrict(city: City): THREE.SpriteMaterial {
     for (const dx of [-1.74, 1.74]) city.box(x + dx, 1.36, z, 0.14, 2.72, 0.14, '#554237');
   }
   const clouds = new THREE.SpriteMaterial({
-    map: cloudTexture(), fog: false, transparent: true, depthWrite: false, opacity: 0.58,
+    map: cloudTexture(), fog: false, transparent: true, depthWrite: false, opacity: 0.30,
   });
   const cloudBank = new THREE.Group();
   cloudBank.name = DISTRICT_CLOUD_BANK;

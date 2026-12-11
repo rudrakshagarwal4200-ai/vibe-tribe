@@ -1,9 +1,14 @@
+import { billboardDirectory } from './billboard-directory.ts';
+import type { BillboardCampaign } from '../shared/billboards.ts';
 import { browserStorage } from './storage.ts';
+import { graphicsMode, graphicsModes, type GraphicsMode } from './render-budget.ts';
 import { ACCOUNT_USERNAME_MAX, ACCOUNT_USERNAME_MIN } from '../shared/account-name.ts';
 import { ACCOUNT_PASSWORD_MIN } from '../shared/catalog.ts';
 import { canEnterHouse } from '../shared/map.ts';
-import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, mapHeading, mapPosition } from './district-map.ts';
-import { onShowcase } from '../shared/showcase.ts';
+import { houseDoorGuidance } from './house-access.ts';
+import { peopleHtml, vibePresence } from './people.ts';
+import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, mapHeading, mapPosition, playerMapPose, type MapPose } from './district-map.ts';
+import { onShowcaseLevel } from '../shared/showcase.ts';
 import { DistrictAtlas } from './atlas.ts';
 import { districtDollars, insightsFrame, updateDistrictInsights } from './district-insights.ts';
 import type { StudioView } from '../shared/vibe-studio.ts';
@@ -55,7 +60,7 @@ export interface Settings {
   sensitivity: number;
   fov: number;
   thirdFov: number;
-  quality: 'low' | 'high';
+  quality: GraphicsMode;
 }
 export class UI {
   root: HTMLElement;
@@ -70,10 +75,17 @@ export class UI {
   playing = false;
   chatOpen = false;
   settings: Settings;
+  private sceneResolution = '';
+  setSceneResolution(width: number, height: number): void {
+    this.sceneResolution = 'Current 3D resolution: ' + width + ' × ' + height;
+    const value = document.getElementById('scene-resolution');
+    if (value) value.textContent = this.sceneResolution;
+  }
   serverName = 'Vibe Tribe | Union District';
   lastMenuKey = '';
   username?: string;
   isAdmin = false;
+  private billboardCampaigns?: BillboardCampaign[];
   accountBusy = false;
   voice: VoiceStatus = {
     connected: false,
@@ -88,8 +100,9 @@ export class UI {
   private atlas?: HTMLCanvasElement;
   private showcaseMap?: HTMLCanvasElement;
   private atlasView?: DistrictAtlas;
+  private mapPose?: MapPose;
   private houseId?: string;
-  private houseOccupant?: string;
+  private houseSignature?: string;
   private roomId?: string;
   private studioView?: StudioView;
   readonly studio: RoomStudio;
@@ -127,7 +140,7 @@ export class UI {
         sensitivity: 1,
         fov: 80,
         thirdFov: 72,
-        quality: 'low',
+        quality: 'auto',
         ...JSON.parse(browserStorage.get('settings') ?? '{}'),
       };
     } catch {
@@ -137,9 +150,10 @@ export class UI {
         sensitivity: 1,
         fov: 80,
         thirdFov: 72,
-        quality: 'low',
+        quality: 'auto',
       };
     }
+    this.settings.quality = graphicsMode(this.settings.quality);
     this.root = document.getElementById('app')!;
     this.studio = new RoomStudio(this.root, escape);
     this.services = new DistrictServices(this.root, escape);
@@ -149,15 +163,16 @@ export class UI {
       <div id="viewport" aria-label="Vibe Tribe 3D district"></div>
       <div class="film-grain" aria-hidden="true"></div>
       <section id="entry" class="entry">
-        <header class="entry-header"><div class="version">ALPHA ${VERSION}</div></header>
-        <div class="entry-heading"><h1>VIBE <span>TRIBE</span></h1><p class="entry-tagline">Meet the people building here.</p></div>
+        <header class="entry-header"><span class="coast-entry-brand"><i aria-hidden="true"></i> VIBE TRIBE</span><div class="version">COAST EDITION <span> / </span> ${VERSION}</div></header>
+        <div class="entry-heading"><p class="coast-kicker"><span></span> UNION DISTRICT / COASTAL SYSTEM</p><h1>VIBE <span>TRIBE<span class="brand-period">.</span></span></h1><p class="entry-tagline">Life on the coast.</p><p class="coast-entry-sub">A shared world across six islands.</p></div>
         <div class="entry-panel">
+          <div class="coast-entry-intro"><span class="coast-kicker">01 / DISTRICT ACCESS</span><h2>Make yourself<br>at home.</h2></div>
           <div class="entry-tabs" role="group" aria-label="How to join"><button data-action="entry-login" aria-pressed="true">Sign in</button><button data-action="entry-register" aria-pressed="false">Create account</button><button data-action="entry-guest" aria-pressed="false">Guest</button></div><div id="password-row" hidden><label class="field-label" for="server-password">SERVER PASSWORD</label><input id="server-password" type="password" autocomplete="current-password"></div><div id="account-content">${this.accountForm('login', 'entry')}</div><form id="join-form" hidden><label class="field-label" for="player-name">DISPLAY NAME</label><input id="player-name" name="name" minlength="2" maxlength="24" required autocomplete="nickname" placeholder="Choose a name" value="${escape(browserStorage.get('name') ?? '')}"><button id="join-button" class="primary join-button" type="submit"><span>Enter as guest</span><span>↗</span></button><p class="account-help">Create an account later to keep this guest's belongings across browsers.</p></form>
-          <p class="entry-consent">By joining, follow the <a href="/rules.html" target="_blank" rel="noopener">community rules</a>. Text chat is logged. <a href="/rules.html#privacy" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/DevanMetz/openrp" target="_blank" rel="noopener">Source</a></p><p id="join-status" class="entry-status" role="status">Connecting to the district…</p><div class="entry-options"><button data-menu="help">How to play <span aria-hidden="true">↗</span></button><button data-menu="settings">Settings <span aria-hidden="true">⚙</span></button></div>
+          <p class="entry-consent">By joining, follow the <a href="/rules.html" target="_blank" rel="noopener">community rules</a>. Text chat is logged. <a href="/rules.html#privacy" target="_blank" rel="noopener">Privacy</a> · <a href="https://github.com/rudrakshagarwal4200-ai/vibe-tribe" target="_blank" rel="noopener">Source</a></p><p id="join-status" class="entry-status" role="status">Connecting to the district…</p><div class="entry-options"><button data-menu="help">How to play <span aria-hidden="true">↗</span></button><button data-menu="settings">Settings <span aria-hidden="true">⚙</span></button></div>
         </div>
       </section>
       <div id="hud" hidden>
-        <div class="hud-top"><div class="district-label"><span class="status-dot"></span><span id="district">Union Square</span><small>VIBE TRIBE</small></div><div class="district-top-actions"><span id="meme-wallet" class="meme-wallet" aria-label="0 Meme Coins"><img src="/meme-coin.png" alt="" width="22" height="22"><b>0</b></span><button data-menu="market">Market</button><div id="admin-hud"></div><div class="server-chip"><span id="online">ONLINE</span><i></i><span id="ping">— ms</span></div></div></div>
+        <div class="hud-top"><div class="district-label"><span class="coast-hud-mark" aria-hidden="true"></span><div><small>VIBE COAST</small><span id="district">Union Square</span></div></div><div class="district-top-actions"><span id="meme-wallet" class="meme-wallet" aria-label="0 Meme Coins"><img src="/meme-coin.png" alt="" width="22" height="22"><b>0</b></span><button data-menu="market">Market</button><button data-menu="billboards">Billboards</button><div id="admin-hud"></div><div class="server-chip"><span id="online">ONLINE</span><i></i><span id="ping">— ms</span></div></div></div>
         <div id="voice-hud" class="voice-hud"><button id="voice-hud-mic" data-action="voice-mic" aria-label="Enable microphone" disabled><kbd>V</kbd><span id="voice-hint">Enable microphone</span><span class="voice-meter"><i id="voice-level"></i></span></button><div id="voice-speakers" hidden></div></div>
         <div id="lockdown" hidden>⚠ CITY LOCKDOWN <span>Return to your property. Follow Civil Protection instructions.</span></div>
         <div id="vote-banner" hidden></div>
@@ -174,9 +189,9 @@ export class UI {
           <section class="weapon-hud"><div id="weapon-name">KEYS</div><div id="ammo"></div><small id="weapon-tip">LMB use · RMB lock</small></section>
         </div>
         <button id="phone-launcher" class="phone-launcher" data-action="phone-open" aria-label="Open phone" title="Open phone">
-          <span class="phone-launcher__icon" aria-hidden="true"></span><span id="phone-unread" hidden></span>
+          <span class="phone-launcher__icon" aria-hidden="true"></span><span class="coast-phone-label">Phone</span><span id="phone-unread" hidden></span>
         </button>
-        <button class="minimap-wrap" data-menu="map" aria-label="Open district map (M)" title="Open district map (M)"><canvas id="minimap" width="288" height="288" aria-hidden="true"></canvas><span>N</span><kbd>M</kbd></button>
+        <button class="minimap-wrap" data-menu="map" aria-label="Open district map (M)" title="Open district map (M)"><span class="coast-radar-label">RADAR</span><canvas id="minimap" width="288" height="288" aria-hidden="true"></canvas><span class="coast-north">N</span><kbd>M</kbd></button>
         <div id="weapon-strip"></div><div id="chat" class="chat"><div id="chat-lines" aria-live="polite"></div><form id="chat-form" hidden><span id="chat-channel">LOCAL</span><input id="chat-input" maxlength="240" autocomplete="off" aria-label="Chat message" placeholder="Message nearby players, or /ooc for everyone"><button type="submit" aria-label="Send message">Send <kbd aria-hidden="true">↵</kbd></button></form></div>
         <div id="death" hidden></div><div id="damage" aria-hidden="true"></div>
       </div>
@@ -209,6 +224,8 @@ export class UI {
     });
     this.el('close-menu').addEventListener('click', () => this.close());
     this.el('overlay').addEventListener('keydown', (event) => {
+      // Keep Studio keystrokes in the dialog, including when a button has focus.
+      if (this.menu === 'studio' && event.key !== 'Escape') event.stopPropagation();
       if (event.key !== 'Tab') return;
       // Tab navigates the dialog; it must not trigger the in-game player-list shortcut.
       event.stopPropagation();
@@ -229,6 +246,15 @@ export class UI {
           String(fields.get('hitman')),
           JSON.stringify({ target: fields.get('target'), price: Number(fields.get('price')) }),
         );
+        return;
+      }
+      if (form instanceof HTMLFormElement && form.dataset.billboardCampaign) {
+        event.preventDefault();
+        if (!this.isAdmin || !form.reportValidity()) return;
+        const data = new FormData(form);
+        this.onAction('billboard-publish', form.dataset.billboardCampaign, JSON.stringify({
+          brand: data.get('brand'), line: data.get('line'), theme: data.get('theme'), days: Number(data.get('days')),
+        }));
         return;
       }
       if (!(form instanceof HTMLFormElement) || !form.dataset.account) return;
@@ -257,7 +283,7 @@ export class UI {
       const input = event.target as HTMLInputElement;
       const key = input.dataset.setting as keyof Settings | undefined;
       if (!key) return;
-      if (key === 'quality') this.settings.quality = input.value as Settings['quality'];
+      if (key === 'quality') this.settings.quality = graphicsMode(input.value);
       else this.settings[key] = Number(input.value);
       browserStorage.set('settings', JSON.stringify(this.settings));
       this.onSettings();
@@ -363,11 +389,13 @@ export class UI {
     this.el('notices').replaceChildren();
     this.el('menu-content').replaceChildren();
     this.contracts = [];
+    this.billboardCampaigns = undefined;
     this.weaponInspection = undefined;
     this.contextTarget = undefined;
     this.aim = undefined;
     this.state = undefined;
     this.player = undefined;
+    this.mapPose = undefined;
     this.username = undefined;
     this.lastMenuKey = '';
     this.el('contract-hud').hidden = true;
@@ -393,6 +421,11 @@ export class UI {
     badge.hidden = count === 0;
     badge.textContent = count > 99 ? '99+' : String(count);
     this.el('phone-launcher').setAttribute('aria-label', count ? 'Open phone · ' + count + ' unread' : 'Open phone');
+  }
+
+  receiveBillboards(campaigns: BillboardCampaign[]): void {
+    this.billboardCampaigns = campaigns;
+    if (this.menu === 'billboards') this.renderMenu();
   }
 
   setMemeCoins(count: number): void {
@@ -443,8 +476,9 @@ export class UI {
     const wasOpen = !!this.menu;
     this.menu = '';
     delete this.el('overlay').dataset.page;
+    this.atlasView?.dispose();
     this.atlasView = undefined;
-    this.houseId = this.houseOccupant = this.roomId = undefined;
+    this.houseId = this.houseSignature = this.roomId = undefined;
     this.townDialog = undefined;
     this.studioView = undefined;
     this.studio.clearProviderInputs();
@@ -463,6 +497,17 @@ export class UI {
         'button, a[href], input, select, textarea, summary, [tabindex]',
       ),
     ].filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0);
+  }
+  private restoreMenuFocus(focused?: HTMLElement, fallback?: HTMLElement | null): void {
+    if (!focused || focused.isConnected) return;
+    const replacement = this.menuControls().find((control) => {
+      if (focused.id) return control.id === focused.id;
+      const key = ['menu', 'action', 'job', 'setting'].find((key) => focused.dataset[key]);
+      return !!key && control.dataset[key] === focused.dataset[key] &&
+        control.dataset.room === focused.dataset.room && control.dataset.target === focused.dataset.target &&
+        control.dataset.value === focused.dataset.value;
+    });
+    (replacement ?? fallback ?? this.el('close-menu')).focus({ preventScroll: true });
   }
   openChat(): void {
     if (!this.playing || this.menu) return;
@@ -492,10 +537,8 @@ export class UI {
       '/advert': 'AD · $50',
       '/me': `ACTION · ${CHAT_RANGES.local}m`,
     };
-    this.text(
-      'chat-channel',
-      this.meetupGroup?.name ?? labels[command] ?? (command.startsWith('/') ? 'COMMAND' : `LOCAL · ${CHAT_RANGES.local}m`),
-    );
+    const channel = command === '/pm' ? labels[command] : this.meetupGroup?.name ?? labels[command];
+    this.text('chat-channel', channel ?? (command.startsWith('/') ? 'COMMAND' : `LOCAL · ${CHAT_RANGES.local}m`));
   }
   closeChat(resume = true): void {
     this.chatOpen = false;
@@ -524,9 +567,10 @@ export class UI {
     this.el('chat-lines').scrollTop = 100000;
     setTimeout(() => line.classList.add('old'), 18000);
   }
-  update(state: Snapshot, p: Player, ping: number): void {
+  update(state: Snapshot, p: Player, ping: number, roadHeading = p.vehicle?.heading): void {
     this.state = state;
     this.player = p;
+    this.mapPose = playerMapPose(p, roadHeading);
     const assignment = this.contracts.find((c) => c.hitman === p.id && c.status === 'active');
     this.el('contract-hud').hidden = !assignment;
     if (assignment) {
@@ -603,6 +647,9 @@ export class UI {
     if (this.el('weapon-strip').innerHTML !== strip) this.el('weapon-strip').innerHTML = strip;
     const residentMenu = this.menu === 'context' && this.contextTarget?.kind === 'player';
     const resident = residentMenu ? state.players.find((v) => v.id === this.contextTarget?.id) : undefined;
+    const contextDoor = this.menu === 'context' && this.contextTarget?.kind === 'door'
+      ? state.doors.find((v) => v.id === this.contextTarget?.id)
+      : undefined;
     const giveNearby = resident && distance(eyes(p), eyes(resident)) <= GIVE_RANGE;
     this.root.querySelectorAll<HTMLElement>('[data-contract-end]').forEach((el) => {
       el.textContent = `${Math.max(0, Math.ceil((Number(el.dataset.contractEnd) - state.time) / 1000))}s`;
@@ -619,18 +666,13 @@ export class UI {
         giveNearby,
         resident && distance(eyes(p), eyes(resident)) <= 3,
         resident?.evidence?.length,
-        state.players.map((v) => [
-          v.id,
-          v.name,
-          v.job,
-          v.jobTitle,
-          v.deadUntil,
-          v.arrestedUntil,
-          v.wantedUntil,
-          v.wantedReason,
-          v.warrantUntil,
-          v.license,
-        ]),
+        contextDoor && houseDoorGuidance(p, p, contextDoor, state.time),
+        state.players.map((v) =>
+          this.menu === 'players' && state.districtClock
+            ? [v.id, v.name, ...vibePresence(state, v)]
+            : [v.id, v.name, v.job, v.jobTitle, v.deadUntil, v.arrestedUntil, v.wantedUntil,
+               v.wantedReason, v.warrantUntil, v.license],
+        ),
         state.vote,
         state.entities.length,
         state.doors,
@@ -668,7 +710,8 @@ export class UI {
     }
     if (this.menu === 'house') {
       const door = state.doors.find((candidate) => candidate.id === this.houseId);
-      if (door && this.houseOccupant !== this.housePanelKey(door)) this.renderHouse();
+      if (door && this.houseSignature !== this.houseMenuSignature(door, canEnterHouse(p, door, state.time)))
+        this.renderHouse();
     }
     if (this.menu === 'insights') this.updateInsights();
     this.drawMap();
@@ -762,11 +805,13 @@ export class UI {
   }
   private renderNavigation(): void {
     const nav = this.el('menu-nav');
-    nav.hidden = ['map', 'house', 'room', 'fov', 'media', 'island', 'town-dialog'].includes(this.menu);
+    nav.hidden = ['map', 'house', 'room', 'fov', 'media', 'island', 'town-dialog', 'billboards'].includes(this.menu);
     if (nav.hidden) return;
-    const mode = this.playing ? (this.isAdmin ? 'admin' : 'playing') : 'entry';
+    const controlsOnly = this.menu === 'settings' || this.menu === 'help';
+    const districtNavigation = this.playing && !controlsOnly;
+    const mode = districtNavigation ? (this.isAdmin ? 'admin' : 'playing') : 'controls';
     if (nav.dataset.mode !== mode) {
-      const groups: [string, string][][] = this.playing
+      const groups: [string, string][][] = districtNavigation
         ? [
             [['map', 'Map'], ['players', 'People'], ['insights', 'Insights']],
             [['studio', 'Room Studio'], ['market', 'Market'], ['bank', 'Bank']],
@@ -800,6 +845,7 @@ export class UI {
       this.renderDistrictMap();
       return;
     }
+    this.atlasView?.dispose();
     this.atlasView = undefined;
     if (this.menu === 'house') {
       this.renderHouse();
@@ -904,8 +950,7 @@ export class UI {
       html = `<div class="section-heading"><span class="eyebrow">SANDBOX</span><h2>Make yourself at home.</h2><p>Spawn a prop. Equip your Physics Gun to move it. Right click to freeze.</p><b class="balance">${s.entities.filter((e) => e.owner === p.id && PROPS.some((pr) => pr.id === e.kind)).length + (p.pocket ?? []).filter((e) => PROPS.some((pr) => pr.id === e.kind)).length} / ${MAX_PROPS} props (including pocket)</b></div><div class="prop-grid">${PROPS.map((prop, i) => `<button class="prop-card" data-action="spawn" data-target="${prop.id}"><div class="prop-icon prop-${prop.id}"><span>${['▧', '◉', '▤', '▥', '▰', '⊓', '▥'][i]}</span></div><b>${prop.name}</b><small>FREE · PHYSICS PROP</small></button>`).join('')}</div><div class="tools-heading"><h3>Tool Gun</h3><span>Choose a mode, then left click your prop.</span></div><div class="tool-buttons">${['freeze', 'remove', 'paint', 'fading'].map((tool) => `<button data-action="tool" data-target="${tool}">${{ freeze: '❄ Freeze / unfreeze', remove: '× Remove', paint: '◐ Paint', fading: '◇ Fading door' }[tool]}</button>`).join('')}</div><p class="muted">F opens your fading doors for 6 seconds. Z undoes the last prop. While holding: scroll adjusts distance; R rotates.</p><button class="subtle" data-action="cleanup">Remove all my building props</button>`;
     if (this.menu === 'laws' && s && p)
       html = `<div class="section-heading"><span class="eyebrow">MUNICIPAL NOTICEBOARD</span><h2>The law of the district.</h2><p>Mayor: ${escape(s.players.find((v) => v.job === 'mayor')?.name ?? 'Office vacant')}</p></div><div class="laws-list">${s.laws.map((law, i) => `<div><span>${String(i + 1).padStart(2, '0')}</span><p>${escape(law)}</p></div>`).join('')}</div><p class="muted">${s.lockdown ? 'A citywide lockdown is in effect.' : 'The district is open. No lockdown is in effect.'}</p>${p.job === 'mayor' ? '<div class="command-field"><input id="new-law" maxlength="120" placeholder="Write a new city law" aria-label="New city law"><button data-action="add-law">Add law</button></div><div class="tool-buttons"><button data-action="lockdown">Toggle lockdown</button><button data-action="reset-laws">Restore default laws</button></div>' : ''}${this.voteHtml()}`;
-    if (this.menu === 'players' && s)
-      html = `<div class="section-heading"><span class="eyebrow">${escape(this.serverName)}</span><h2>The people make the city.</h2><p>${s.players.length} residents connected · Select a name to interact.</p></div><div class="scoreboard"><div class="score-head"><span>RESIDENT</span><span>OCCUPATION</span><span>STATUS</span><span>VOICE</span></div>${s.players.map((v) => `<div class="score-row"><span><i style="background:${JOBS[v.job].color}"></i>${v.id === p?.id ? `${escape(v.name)} <small>YOU</small>` : `<button class="resident-link" data-action="resident" data-target="${v.id}" aria-label="View ${escape(v.name)}">${escape(v.name)} <span aria-hidden="true">↗</span></button>`}</span><span style="color:${JOBS[v.job].color}">${v.jobTitle ? `${escape(v.jobTitle)}<small>${JOBS[v.job].name}</small>` : JOBS[v.job].name}</span><span>${v.deadUntil ? 'Respawning' : v.arrestedUntil ? 'In custody' : v.wantedUntil ? 'Wanted' : 'In the district'}<small class="voice-speaking-label" data-voice-speaker="${v.id}"></small></span><span>${v.id === p?.id ? '<small>YOU</small>' : `<button class="voice-mute" data-action="voice-mute" data-target="${v.id}">Mute</button>`}</span></div>`).join('')}</div><p class="muted">Hold V for proximity voice after enabling your microphone in Settings. Mute controls only affect what you hear. Text chat: Y, /ooc for everyone, /g for your job group.</p>`;
+    if (this.menu === 'players' && s) html = peopleHtml(s, p?.id, this.serverName, escape);
     if (this.menu === 'players') {
       html += '<section class="resident-tools"><div><h3>House access requests</h3>' +
         this.renderRequests(this.houseRequests) +
@@ -921,7 +966,7 @@ export class UI {
         '<section class="studio-box"><h3>Day &amp; night</h3><p>Daylight lasts 20 minutes. The sun sets gradually.</p>' +
         '<div class="house-actions"><button data-action="district-clock" data-target="day">Start sunrise</button>' +
         '<button data-action="district-clock" data-target="night">Start sunset</button></div></section>' +
-        '<div class="house-actions"><button data-menu="studio">Room reviews</button><button data-menu="bank">Bank grants</button></div>';
+        '<div class="house-actions"><button data-menu="studio">Room reviews</button><button data-menu="bank">Bank grants</button><button data-menu="billboards">Ad placements</button></div>';
     if (this.menu === 'town-dialog' && this.townDialog)
       html =
         '<div class="section-heading"><p class="eyebrow">' +
@@ -939,6 +984,10 @@ export class UI {
           : '') +
         (this.townDialog.name === 'Mayor Sable' ? this.services.mayor() : '') +
         '<div class="house-actions"><button class="primary" data-action="resume">Continue</button></div>';
+    if (this.menu === 'billboards') {
+      this.text('modal-title', 'Outdoor media');
+      html = billboardDirectory(this.billboardCampaigns, this.isAdmin, escape, s?.time ?? Date.now());
+    }
     if (this.menu === 'insights') html = insightsFrame;
     if (this.menu === 'studio' || this.menu === 'market')
       html = (this.menu === 'market' ? '<div class="studio-workspace" data-economy-market></div>' : '') +
@@ -947,7 +996,7 @@ export class UI {
     if (this.menu === 'media') html = this.media.render();
     if (this.menu === 'island') html = this.venues.site === ARENA.id ? this.renderTournament() : this.venues.render(
       Boolean(p?.admin), p?.id,
-      this.services.view?.products.some((product) => product.id === this.venues.site && product.owned) ?? false,
+      this.services.view?.products.find((product) => product.id === this.venues.site),
     );
     if (this.menu === 'fov') html = `<section class="studio-box"><h2>Field of view</h2><div class="settings-list">
       <label>First person<output>${this.settings.fov}</output><input aria-label="First-person field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label>
@@ -959,7 +1008,7 @@ export class UI {
     if (this.menu === 'help')
       html = guideHtml() + '<button type="button" class="primary" data-action="field-book">Open resident handbook</button>';
     if (this.menu === 'settings')
-      html = `<div class="section-heading"><span class="eyebrow">MAKE IT YOURS</span><h2>Settings.</h2><p>Saved on this browser.</p></div><div class="settings-list"><label>Sound volume<output>${Math.round(this.settings.volume * 100)}%</output><input aria-label="Sound volume" data-setting="volume" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></label><label>Voice volume<output>${Math.round(this.settings.voiceVolume * 100)}%</output><input aria-label="Voice volume" data-setting="voiceVolume" type="range" min="0" max="1" step="0.05" value="${this.settings.voiceVolume}"></label><label>Mouse sensitivity<output>${this.settings.sensitivity}</output><input aria-label="Mouse sensitivity" data-setting="sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="${this.settings.sensitivity}"></label><label>Field of view<output>${this.settings.fov}</output><input aria-label="Field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label><label>Third-person field of view<output>${this.settings.thirdFov}</output><input aria-label="Third-person field of view" data-setting="thirdFov" type="range" min="50" max="105" step="1" value="${this.settings.thirdFov}"></label><label>Graphics quality<select aria-label="Graphics quality" data-setting="quality"><option value="high" ${this.settings.quality === 'high' ? 'selected' : ''}>High · soft shadows</option><option value="low" ${this.settings.quality === 'low' ? 'selected' : ''}>Low · better performance</option></select></label></div><p class="muted">For smoother play on integrated graphics, choose Low. A mouse and keyboard are required.</p>${this.voiceControls()}`;
+      html = `<div class="section-heading"><span class="eyebrow">MAKE IT YOURS</span><h2>Settings.</h2><p>Saved on this browser.</p></div><div class="settings-list"><label>Sound volume<output>${Math.round(this.settings.volume * 100)}%</output><input aria-label="Sound volume" data-setting="volume" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></label><label>Voice volume<output>${Math.round(this.settings.voiceVolume * 100)}%</output><input aria-label="Voice volume" data-setting="voiceVolume" type="range" min="0" max="1" step="0.05" value="${this.settings.voiceVolume}"></label><label>Mouse sensitivity<output>${this.settings.sensitivity}</output><input aria-label="Mouse sensitivity" data-setting="sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="${this.settings.sensitivity}"></label><label>Field of view<output>${this.settings.fov}</output><input aria-label="Field of view" data-setting="fov" type="range" min="65" max="105" step="1" value="${this.settings.fov}"></label><label>Third-person field of view<output>${this.settings.thirdFov}</output><input aria-label="Third-person field of view" data-setting="thirdFov" type="range" min="50" max="105" step="1" value="${this.settings.thirdFov}"></label><label>Graphics quality<select aria-label="Graphics quality" data-setting="quality">${Object.entries(graphicsModes).map(([value, label]) => `<option value="${value}" ${this.settings.quality === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div><p id="scene-resolution" class="muted">${this.sceneResolution}</p><p class="muted">Adaptive adjusts the 3D scene to keep movement smooth. The interface stays at your display resolution.</p>${this.voiceControls()}`;
     const content = this.el('menu-content');
     // Keep the live Studio mount when menu metadata or account state changes.
     if (this.menu !== 'studio' || !content.querySelector(':scope > [data-studio-page="studio"]'))
@@ -977,19 +1026,7 @@ export class UI {
     }
     this.refreshVoiceControls();
     // Live snapshots replace menu nodes. Keep keyboard users on the same surviving action.
-    if (hadFocus && focused && !focused.isConnected) {
-      const replacement = this.menuControls().find((control) => {
-        if (focused.id) return control.id === focused.id;
-        const key = ['menu', 'action', 'job', 'setting'].find((key) => focused.dataset[key]);
-        return (
-          !!key &&
-          control.dataset[key] === focused.dataset[key] &&
-          control.dataset.target === focused.dataset.target &&
-          control.dataset.value === focused.dataset.value
-        );
-      });
-      (replacement ?? this.el('close-menu')).focus({ preventScroll: true });
-    }
+    if (hadFocus) this.restoreMenuFocus(focused);
   }
   voteHtml(): string {
     const v = this.state?.vote;
@@ -1004,13 +1041,15 @@ export class UI {
   contextHtml(): string {
     const target = this.contextTarget;
     if (target?.kind === 'player') return this.residentHtml(target.id);
-    const door = this.state?.doors.find((item) => item.id === target?.id);
-    if (!door) return '<p>Look at a door or person to see available actions.</p>';
-    const canLock = door.owner === this.player?.id || door.coowners.includes(this.player?.id ?? '');
+    const { state, player } = this;
+    const door = state?.doors.find((item) => item.id === target?.id);
+    if (!door || !player || !state) return '<p>Look at a door or person to see available actions.</p>';
+    const heading = '<div class="section-heading"><h2>' + escape(door.name) + '</h2></div>';
+    const guidance = houseDoorGuidance(player, player, door, state.time);
+    if (guidance) return heading + '<p>' + escape(guidance) + '</p>';
+    const canLock = door.owner === player.id || door.coowners.includes(player.id);
     return (
-      '<div class="section-heading"><h2>' +
-      escape(door.name) +
-      '</h2></div><div class="context-actions">' +
+      heading + '<div class="context-actions">' +
       '<button data-action="interact" data-target="' +
       escape(door.id) +
       '">' +
@@ -1051,6 +1090,11 @@ export class UI {
   }
 
   clickAction(action: string, target: string, value?: string): void {
+    if (action === 'billboard-map') {
+      this.open('map');
+      this.atlasView?.locate(target);
+      return;
+    }
     if (action === 'field-book') {
       this.onFieldBook();
       return;
@@ -1216,19 +1260,20 @@ export class UI {
       .join('');
   }
 
-  private housePanelKey(door: Door): string {
-    return JSON.stringify([door.owner, door.ownerName, this.player && canEnterHouse(this.player, door, this.state?.time)]);
+  private houseMenuSignature(door: Door, canEnter: boolean): string {
+    return JSON.stringify([door.owner, door.ownerName, canEnter]);
   }
 
   private renderHouse(): void {
-    const door = this.state?.doors.find((candidate) => candidate.id === this.houseId);
-    if (!door) return;
-    this.houseOccupant = this.housePanelKey(door);
+    const { state, player } = this;
+    const door = state?.doors.find((candidate) => candidate.id === this.houseId);
+    if (!door || !state || !player) return;
+    const visitorCanEnter = canEnterHouse(player, door, state.time);
+    this.houseSignature = this.houseMenuSignature(door, visitorCanEnter);
     this.text('modal-title', 'Residence');
-    const owner = door.owner === this.player?.id ? 'You' : (door.ownerName ?? 'A district resident');
+    const owner = door.owner === player.id ? 'You' : (door.ownerName ?? 'A district resident');
     const status = door.owner ? 'Occupied' : 'Available to occupy';
-    const visitorCanEnter = this.player && canEnterHouse(this.player, door, this.state?.time);
-    const description = door.owner === this.player?.id ? 'Your home. Step inside or arrange your furniture.'
+    const description = door.owner === player.id ? 'Your home. Step inside or arrange your furniture.'
       : door.owner ? 'Occupied by ' + owner + (visitorCanEnter ? '. You have access.' : '.')
       : 'Occupy this house to move in and decorate.';
     let buttons = visitorCanEnter
@@ -1238,7 +1283,7 @@ export class UI {
       ? '<button class="primary" data-action="claim-house" data-target="' +
         escape(door.id) +
         '">Occupy house</button>'
-      : door.owner === this.player?.id
+      : door.owner === player.id
         ? '<button data-menu="studio" data-room="' + escape(door.id) + '">Configure room</button>'
         : !visitorCanEnter
         ? '<button class="primary" data-action="house-request" data-target="' +
@@ -1246,8 +1291,11 @@ export class UI {
           '">Request entry</button>'
         : '';
     const pending =
-      door.owner === this.player?.id ? this.houseRequests.filter((request) => request.house === door.id) : [];
-    this.el('menu-content').innerHTML =
+      door.owner === player.id ? this.houseRequests.filter((request) => request.house === door.id) : [];
+    const content = this.el('menu-content');
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && content.contains(active) ? active : undefined;
+    content.innerHTML =
       '<section class="house-sheet"><p class="house-badge' +
       (door.owner ? ' occupied' : '') +
       '">' +
@@ -1260,6 +1308,9 @@ export class UI {
       (buttons ? '<div class="house-actions">' + buttons + '</div>' : '') +
       (pending.length ? '<h3>Access requests</h3>' + this.renderRequests(pending) : '') +
       '</section>';
+    // The owner snapshot replaces Occupy with Configure. Keep the keyboard on that next action.
+    this.restoreMenuFocus(focused, focused?.dataset.action === 'claim-house'
+      ? content.querySelector<HTMLButtonElement>('button[data-menu="studio"]') : undefined);
   }
 
   private mapImage(upper = false): HTMLCanvasElement | undefined {
@@ -1271,15 +1322,15 @@ export class UI {
   private renderDistrictMap(): void {
     this.text('modal-title', 'District map');
     this.text('menu-footer', 'M to close · Scroll to zoom');
-    this.atlasView = new DistrictAtlas(this.el('menu-content'), this.mapImage());
-    if (this.player) this.atlasView.update(this.player);
+    this.atlasView ??= new DistrictAtlas(this.el('menu-content'), this.mapImage());
+    if (this.mapPose) this.atlasView.update(this.mapPose);
   }
 
   drawMap(): void {
-    const p = this.player;
+    const p = this.mapPose;
     if (!p) return;
     this.atlasView?.update(p);
-    const upper = onShowcase(p.x, p.y, p.z);
+    const upper = onShowcaseLevel(p.x, p.y, p.z);
     const atlas = this.mapImage(upper);
     if (!atlas) return;
     const key = [upper, Math.round(p.x * 4), Math.round(p.z * 4), Math.round(p.yaw * 80)].join(':');

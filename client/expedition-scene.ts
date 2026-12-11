@@ -1,16 +1,29 @@
 import * as THREE from 'three';
+import { COASTAL_WATER } from './coastal-world.ts';
 import {
   EXPEDITION_SEATS,
-  EXPEDITION_TRAVEL,
+  expeditionSpaceDeparture,
+  expeditionSeafloor,
   type ExpeditionVessel,
   type ExpeditionView,
 } from '../shared/expedition.ts';
-import { ExpeditionOcean, oceanSurface } from './expedition-ocean.ts';
-import { AscentAir, OrbitalEnvironment, orbitCamera, spaceLaunchProfile } from './expedition-orbit.ts';
+import { ExpeditionOcean, oceanSheet, oceanSurface } from './expedition-ocean.ts';
+import {
+  AscentAir,
+  OrbitalEnvironment,
+  lunarCamera,
+  occulted,
+  spaceLaunchProfile,
+} from './expedition-orbit.ts';
+import {
+  craftReflections,
+  surveyCarrier,
+  surveySubmarine,
+  type ExpeditionCraft,
+} from './expedition-craft.ts';
 import { ExpeditionGrounds } from './mission-grounds.ts';
 import { DISTRICT_CLOUD_BANK } from './sky-district.ts';
 
-const TAU = Math.PI * 2;
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 const smooth = (a: number, b: number, p: number) => THREE.MathUtils.smoothstep(p, a, b);
 const mix = (a: number, b: number, p: number) => THREE.MathUtils.lerp(a, b, p);
@@ -28,81 +41,6 @@ function model(
   return mesh;
 }
 
-function craft(submarine: boolean): THREE.Group {
-  const root = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({
-    color: submarine ? '#c98937' : '#6f847e',
-    metalness: submarine ? 0.23 : 0.46,
-    roughness: 0.43,
-  });
-  const alloy = new THREE.MeshStandardMaterial({ color: '#253e44', metalness: 0.54, roughness: 0.62 });
-  const accent = new THREE.MeshStandardMaterial({
-    color: submarine ? '#d89539' : '#93594c',
-    metalness: 0.25,
-    roughness: 0.58,
-  });
-  const cabin = new THREE.MeshStandardMaterial({
-    color: '#224851',
-    emissive: '#446e84',
-    emissiveIntensity: 0.3,
-    roughness: 0.22,
-    metalness: 0.4,
-  });
-  const lights = new THREE.MeshBasicMaterial({ color: '#86e7ed' });
-  const hull = model(root, new THREE.CapsuleGeometry(2.4, 10.6, 7, 16), steel);
-  hull.rotation.x = Math.PI / 2;
-  const flank = model(root, new THREE.SphereGeometry(1, 16, 10), alloy, vector(0, 0, 1.6));
-  flank.scale.set(2.55, 1.75, 5.8);
-  const watch = model(root, new THREE.SphereGeometry(1.0, 16, 10), cabin, vector(0, 0.65, -5.4));
-  watch.scale.set(1.76, 1.14, 1.73);
-  model(root, new THREE.BoxGeometry(1.25, submarine ? 1.32 : 0.48, 3.05), accent, vector(0, 2.0, -0.7));
-  for (const side of [-1, 1]) {
-    const pod = model(
-      root,
-      new THREE.CapsuleGeometry(submarine ? 0.5 : 0.84, 5.5, 5, 10),
-      accent,
-      vector(side * 2.55, -0.28, 2.35),
-    );
-    pod.rotation.x = Math.PI / 2;
-    model(
-      root,
-      new THREE.BoxGeometry(submarine ? 1.31 : 4.1, 0.28, submarine ? 2.2 : 3.42),
-      alloy,
-      vector(side * (submarine ? 2.3 : 3.75), -0.14, 3.3),
-    );
-    model(root, new THREE.SphereGeometry(0.24, 8, 5), lights, vector(side * 1.79, -0.21, -6.31));
-    for (let i = 0; i < 7; i++) {
-      const window = model(
-        root,
-        new THREE.CylinderGeometry(0.28, 0.28, 0.16, 10),
-        cabin,
-        vector(side * 2.45, 0.37, i * 0.99 - 2.5),
-      );
-      window.rotation.z = Math.PI / 2;
-    }
-  }
-  for (const side of [-1, 1]) {
-    const x = side * (submarine ? 2.2 : 2.45);
-    const nozzle = model(
-      root,
-      new THREE.CylinderGeometry(0.74, 0.6, 1.12, 20, 1, true),
-      alloy,
-      vector(x, -0.25, 5.7),
-    );
-    nozzle.rotation.x = Math.PI / 2;
-    const rim = model(root, new THREE.TorusGeometry(0.63, 0.066, 8, 20), accent, vector(x, -0.25, 6.26));
-    rim.rotation.z = Math.PI / 2;
-    model(root, new THREE.CircleGeometry(0.47, 16), lights, vector(x, -0.25, 5.97));
-  }
-  if (submarine) {
-    const lamp = new THREE.SpotLight('#d3f5db', 125, 85, 0.47, 0.72, 1.25);
-    lamp.position.set(0, -0.42, -6.44);
-    lamp.target.position.set(0, -7.9, -35);
-    root.add(lamp, lamp.target);
-  }
-  return root;
-}
-
 export interface ExpeditionFrame {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -113,22 +51,39 @@ export class ExpeditionScene {
   private readonly space = new THREE.Scene();
   private readonly cabin = new THREE.Scene();
   private readonly seatedModels: THREE.InstancedMesh;
-  private readonly hull = craft(false);
-  private readonly sub = craft(true);
+  private hull?: ExpeditionCraft;
+  private sub?: ExpeditionCraft;
+  private readonly beacon = new THREE.Mesh(
+    new THREE.RingGeometry(1.9, 2.12, 32),
+    new THREE.MeshBasicMaterial({
+      color: '#f5c780',
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.85,
+    }),
+  );
   private readonly clock = { value: 0 };
   private readonly waves = oceanSurface(this.clock);
   private readonly water: THREE.Mesh;
   private readonly grounds: ExpeditionGrounds;
-  private readonly orbit = new OrbitalEnvironment();
-  private readonly air: AscentAir;
+  private orbitalEnvironment?: OrbitalEnvironment;
+  private ascentAir?: AscentAir;
+  private get orbital(): OrbitalEnvironment { return this.orbitalEnvironment ??= new OrbitalEnvironment(); }
+  private get air(): AscentAir { return this.ascentAir ??= new AscentAir(this.town); }
   private readonly cloudBank?: THREE.Object3D;
+  private readonly coast?: THREE.Object3D;
   private ocean?: ExpeditionOcean;
   private readonly look = new THREE.Vector3();
   private readonly cameraFrom = new THREE.Vector3();
   private readonly cinematicFrom = new THREE.Vector3();
   private readonly districtInOrbit = new THREE.Vector3();
-  private readonly orbitEye = new THREE.Vector3();
-  private readonly orbitFocus = new THREE.Vector3();
+  private readonly chaseTarget = new THREE.Vector3();
+  private readonly chaseLook = new THREE.Vector3();
+  private bank = 0;
+  private pitch = 0;
+  private lastDeparture = -1;
+  private returnFromGround = -1;
   private readonly seatPlacement = new THREE.Matrix4();
   private readonly vesselPosition = new THREE.Vector3();
   private vesselHeading = 0;
@@ -140,17 +95,17 @@ export class ExpeditionScene {
 
   constructor(private readonly town: THREE.Scene) {
     this.grounds = new ExpeditionGrounds(town);
-    this.air = new AscentAir(town);
     this.cloudBank = town.getObjectByName(DISTRICT_CLOUD_BANK);
-    this.water = model(
-      town,
-      new THREE.PlaneGeometry(8900, 8900).rotateX(-Math.PI / 2),
-      this.waves,
-      vector(0, -325, 0),
-    );
+    this.coast = town.getObjectByName(COASTAL_WATER);
+    this.water = model(town, oceanSheet(), this.waves, vector(0, -325, 0));
     this.water.visible = false;
     this.space.background = new THREE.Color('#050914');
-    this.space.add(new THREE.HemisphereLight('#d0e3fa', '#494960', 1.58), this.hull);
+    this.beacon.visible = false;
+    this.beacon.renderOrder = 9;
+    this.space.add(new THREE.HemisphereLight('#d0e3fa', '#7b746b', 1.7), this.beacon);
+    const bounce = new THREE.DirectionalLight('#9fbfd8', 1.18);
+    bounce.position.set(-110, 48, 180);
+    this.space.add(bounce);
     const sun = new THREE.DirectionalLight('#ffdfb4', 2.7);
     sun.position.set(65, 50, -780);
     this.space.add(sun);
@@ -215,15 +170,15 @@ export class ExpeditionScene {
     this.lastUpdate = time;
     const seconds = (time - this.startedAt) * 0.001;
     this.clock.value = seconds;
+    this.waves.uniforms.overReef.value = 0;
     const phase = view?.phase ?? 'docked';
     const departing = phase === 'departing';
     const returning = phase === 'returning';
     const transitioning = departing || returning;
     const space = (view?.destination ?? view?.mode) === 'space';
-    const p =
-      transitioning && view?.phaseEndsAt
-        ? clamp((time - view.phaseStartedAt) / Math.max(1, view.phaseEndsAt - view.phaseStartedAt))
-        : 1;
+    const p = view?.phaseEndsAt
+      ? clamp((time - view.phaseStartedAt) / Math.max(1, view.phaseEndsAt - view.phaseStartedAt))
+      : 1;
     const atSea = view?.mode === 'sea';
     const wet =
       !space && transitioning
@@ -250,12 +205,18 @@ export class ExpeditionScene {
           ? 0.9
           : 0.1 + 0.9 * (1 - smooth(0.21, 0.31, p) + smooth(0.69, 0.77, p) * (1 - smooth(0.87, 0.99, p)));
     this.water.visible = wet > 0.02;
+    const impact = !space && transitioning ? (returning ? 1 - p : p) : 0;
+    this.waves.uniforms.landing.value = smooth(0.69, 0.79, impact) * (1 - smooth(0.86, 1, impact));
+    this.waves.uniforms.pulse.value = smooth(0.71, 0.99, impact);
     this.water.position.y = mix(-355, -9.3, wet);
     this.grounds.stage(seconds, Math.min(throttle, 1), afloat, shield, ignition, phase === 'sea-docked');
-    this.air.hide();
-    this.orbit.hide();
+    this.ascentAir?.hide();
+    this.orbitalEnvironment?.hide();
+    const cloudHeight = launch?.ascent ?? (space ? (returning ? 1 - smooth(0.38, 0.88, p) : 1) : 0);
+    // Keep the shoreline until the expedition sea reaches it, then render one water surface.
+    if (this.coast) this.coast.visible = cloudHeight < 0.94 &&
+      (!this.water.visible || this.water.position.y < this.coast.position.y - 0.15);
     if (this.cloudBank) {
-      const cloudHeight = launch?.ascent ?? (space ? (returning ? 1 - smooth(0.38, 0.88, p) : 1) : 0);
       this.cloudBank.visible = cloudHeight < 0.94;
       this.cloudBank.position.y = -cloudHeight * 410;
     }
@@ -270,31 +231,30 @@ export class ExpeditionScene {
 
     const key = [phase, view.phaseStartedAt].join(':');
     if (this.lastPhaseKey !== key) {
+      this.returnFromGround =
+        returning && this.lastDeparture >= 0 && this.lastDeparture < 0.575 ? this.lastDeparture : -1;
       this.lastPhaseKey = key;
       this.cinematicFrom.copy(regular.position);
     }
+    if (launch) this.lastDeparture = p;
+    else if (!returning) this.lastDeparture = -1;
     const seated = view.crew.find((member) => member.id === resident);
     if (launch) {
-      if (launch.handoff > 0 && seated) {
-        const t = launch.handoff;
-        return this.follow(
-          false,
-          {
-            x: 0,
-            y: mix(54, EXPEDITION_TRAVEL.space.y, t),
-            z: mix(-42, 0, t),
-            heading: 0,
-            speed: 26 * (1 - t),
-            verticalSpeed: 6 * (1 - t),
-          },
+      if (p >= 0.575) {
+        return this.fly(
+          expeditionSpaceDeparture(p, view.course),
           seconds,
+          1 - smooth(0.62, 0.87, p),
+          launch.boosters,
+          true,
         );
       }
       this.visibleVessel = undefined;
       return this.launchDistrict(p, seconds, launch, regular);
     }
     if (space && returning) {
-      if (p < 0.28 && seated) return this.follow(false, view.vessel, seconds);
+      if (p < 0.69 && this.returnFromGround < 0)
+        return this.fly(view.vessel, seconds, smooth(0.39, 0.69, p), 0.46);
       this.visibleVessel = undefined;
       return this.returnDistrict(p, seconds, regular);
     }
@@ -305,8 +265,8 @@ export class ExpeditionScene {
     if (!seated) {
       this.visibleVessel = undefined;
       if (view.mode === 'space') {
-        orbitCamera(1, this.districtInOrbit, this.orbitEye, this.orbitFocus);
-        this.orbit.show(this.town, regular, seconds, 1, this.districtInOrbit);
+        this.districtInOrbit.set(view.vessel.x, view.vessel.y, view.vessel.z);
+        this.orbital.show(this.town, regular, seconds, 1, this.districtInOrbit);
       }
       return;
     }
@@ -315,7 +275,13 @@ export class ExpeditionScene {
       return this.cabinFrame(view, seated.seat, resident);
     }
     if (phase === 'exploring' || phase === 'submerging' || phase === 'surfacing')
-      return this.follow(atSea, view.vessel, seconds);
+      return atSea
+        ? this.dive(
+            view.vessel,
+            seconds,
+            Math.sin(p * Math.PI) * (phase === 'submerging' ? -1 : phase === 'surfacing' ? 1 : 0),
+          )
+        : this.fly(view.vessel, seconds, 0, 0);
   }
 
   private launchDistrict(
@@ -324,55 +290,45 @@ export class ExpeditionScene {
     launch: ReturnType<typeof spaceLaunchProfile>,
     regular: THREE.PerspectiveCamera,
   ): ExpeditionFrame {
-    const under = smooth(0.22, 0.37, p);
-    const enterOrbit = smooth(0.56, 0.68, p);
-    orbitCamera(launch.flyby, this.districtInOrbit, this.orbitEye, this.orbitFocus);
-    this.cameraFrom.set(
-      mix(286, 236, under),
-      mix(233, -82, under) - launch.ascent * 136,
-      mix(474, 481, under),
-    );
-    this.cameraFrom.lerp(this.orbitEye, enterOrbit);
-    this.look.set(0, 9 - 65 * launch.ascent, 0).lerp(this.orbitFocus, enterOrbit);
-    this.districtCamera(regular, smooth(0, 0.1, p));
+    // The town is also the collision frame. Express a stationary launch camera and the
+    // stationary atmosphere in deck coordinates as the carrier climbs along +Y only.
+    const lift = launch.ascent * 226;
+    this.setLens(59);
+    this.cameraFrom.set(251, 99 - lift, 422);
+    this.look.set(0, 7 - lift * 0.62, 0);
+    this.districtCamera(regular, 1);
     this.air.stage(time, launch.ascent, launch.ascent, launch.wind);
-    if (launch.orbit > 0)
-      this.orbit.show(
-        this.town,
-        this.camera,
-        time,
-        launch.orbit,
-        p >= 0.64 ? this.districtInOrbit : undefined,
-      );
+    if (launch.orbit > 0) this.orbital.show(this.town, this.camera, time, Math.min(0.88, launch.orbit));
     return { scene: this.town, camera: this.camera };
   }
 
   private returnDistrict(p: number, time: number, regular: THREE.PerspectiveCamera): ExpeditionFrame {
-    const descent = smooth(0.28, 0.83, p);
-    const spaceFade = 1 - smooth(0.34, 0.72, p);
-    orbitCamera(1, this.districtInOrbit, this.orbitEye, this.orbitFocus);
-    this.cameraFrom.set(
-      mix(this.orbitEye.x, 318, descent),
-      mix(-154, 224, descent),
-      mix(this.orbitEye.z, 483, descent),
-    );
-    this.look.set(0, mix(-47, 6, descent), 0);
-    this.districtCamera(regular, 1 - smooth(0.84, 1, p));
-    const streaks = smooth(0.37, 0.48, p) * (1 - smooth(0.67, 0.82, p));
-    this.air.stage(time, descent, 1 - descent, streaks, true);
-    if (spaceFade > 0)
-      this.orbit.show(this.town, this.camera, time, spaceFade, p < 0.48 ? this.districtInOrbit : undefined);
+    this.setLens(59);
+    const start = this.returnFromGround < 0 ? 1 : spaceLaunchProfile(this.returnFromGround).ascent;
+    const descent = smooth(this.returnFromGround < 0 ? 0.69 : 0, 0.92, p);
+    const height = start * (1 - descent);
+    this.cameraFrom.set(251, 99 - height * 226, 422);
+    this.look.set(0, 7 - height * 140, 0);
+    this.districtCamera(regular, 1 - smooth(0.83, 1, p));
+    this.air.stage(time, descent, height, Math.sin(Math.PI * descent) * start, true);
+    if (height > 0.15) this.orbital.show(this.town, this.camera, time, height * 0.87);
     return { scene: this.town, camera: this.camera };
   }
 
   private seaDistrict(p: number, returning: boolean, regular: THREE.PerspectiveCamera): ExpeditionFrame {
-    const angle = -0.25 + 1.08 * smooth(0.06, 0.92, p);
-    const distance = mix(307, 428, Math.sin(p * Math.PI));
-    const altitude = returning ? mix(-28, 145, smooth(0.2, 0.78, p)) : mix(165, 36, smooth(0.1, 0.82, p));
-    this.cameraFrom.set(Math.sin(angle) * distance, altitude, Math.cos(angle) * distance);
-    this.look.set(0, -13, 0);
-    this.districtCamera(regular, smooth(0, 0.14, p) * (1 - smooth(0.85, 1, p)));
+    this.setLens(59);
+    const descent = returning ? 1 - smooth(0.12, 0.8, p) : smooth(0.15, 0.85, p);
+    this.cameraFrom.set(239, 147 - descent * 108, 373);
+    this.look.set(0, -8 + descent * 6, 0);
+    this.districtCamera(regular, smooth(0, 0.15, p) * (1 - smooth(0.85, 1, p)));
     return { scene: this.town, camera: this.camera };
+  }
+
+  private setLens(fov: number) {
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private districtCamera(regular: THREE.PerspectiveCamera, amount: number): void {
@@ -383,6 +339,7 @@ export class ExpeditionScene {
   }
 
   private cabinFrame(view: ExpeditionView, seat: number, resident: string | undefined): ExpeditionFrame {
+    this.setLens(64);
     this.seatedModels.count = 0;
     for (const member of view.crew) {
       if (member.id === resident) continue;
@@ -400,36 +357,85 @@ export class ExpeditionScene {
     return { scene: this.cabin, camera: this.camera };
   }
 
-  private follow(marine: boolean, vessel: ExpeditionVessel, time: number): ExpeditionFrame {
-    const boat = marine ? this.sub : this.hull;
-    const blend = this.visibleVessel === boat ? 1 - Math.exp(-this.dt * 10) : 1;
-    this.visibleVessel = boat;
+  private pose(craft: ExpeditionCraft, vessel: ExpeditionVessel, time: number, burn: number, onRail = false) {
+    const fresh = this.visibleVessel !== craft.root;
+    const blend = fresh || onRail ? 1 : -Math.expm1(-this.dt * 11);
+    this.visibleVessel = craft.root;
     this.vesselPosition.lerp(this.cameraFrom.set(vessel.x, vessel.y, vessel.z), blend);
-    const steering = Math.atan2(
+    const steer = Math.atan2(
       Math.sin(vessel.heading - this.vesselHeading),
       Math.cos(vessel.heading - this.vesselHeading),
     );
-    this.vesselHeading += steering * blend;
-    const { x, y, z } = this.vesselPosition;
-    const sin = Math.sin(this.vesselHeading),
-      cos = Math.cos(this.vesselHeading);
-    boat.position.copy(this.vesselPosition);
-    boat.rotation.set(vessel.verticalSpeed * 0.028, this.vesselHeading + Math.PI, -steering * 0.44, 'YXZ');
-    const distance = marine ? 23 : 28;
-    const side = marine ? 7.9 : 5.8;
-    this.camera.position.set(
-      x - sin * distance + cos * side,
-      y + (marine ? 6.4 : 8.5),
-      z - cos * distance - sin * side,
-    );
-    this.look.set(x + sin * 15, y + (marine ? -1.7 : 0.75), z + cos * 15);
-    this.camera.lookAt(this.look);
-    if (marine) {
-      this.ocean ??= new ExpeditionOcean(this.waves, this.clock, this.sub);
-      this.ocean.update(time, this.camera.position.y);
-      return { scene: this.ocean.scene, camera: this.camera };
+    this.vesselHeading += steer * blend;
+    const settle = fresh ? 1 : -Math.expm1(-this.dt * 3.7);
+    const turnRate = fresh || onRail ? 0 : (steer * blend) / Math.max(0.001, this.dt);
+    this.bank = mix(this.bank, THREE.MathUtils.clamp(turnRate * 0.15, -0.25, 0.25), settle);
+    this.pitch = mix(this.pitch, THREE.MathUtils.clamp(vessel.verticalSpeed * 0.018, -0.24, 0.24), settle);
+    craft.root.position.copy(this.vesselPosition);
+    craft.root.rotation.set(this.pitch, this.vesselHeading + Math.PI, this.bank, 'YXZ');
+    craft.update(time, this.dt, vessel.speed, vessel.verticalSpeed, burn);
+    return fresh;
+  }
+
+  private fly(
+    vessel: ExpeditionVessel,
+    time: number,
+    wide: number,
+    burn: number,
+    onRail = false,
+  ): ExpeditionFrame {
+    if (!this.hull) {
+      this.hull = surveyCarrier();
+      this.space.add(this.hull.root);
+      this.space.environment = craftReflections(false);
+      this.space.environmentIntensity = 0.85;
     }
-    this.orbit.show(this.space, this.camera, time, 1);
+    this.pose(this.hull, vessel, time, burn, onRail);
+    lunarCamera(this.camera, this.vesselPosition, this.vesselHeading, wide);
+    this.beacon.visible = occulted(this.vesselPosition);
+    if (this.beacon.visible) {
+      this.beacon.position.copy(this.vesselPosition);
+      this.beacon.quaternion.copy(this.camera.quaternion);
+    }
+    this.orbital.show(this.space, this.camera, time, 1);
     return { scene: this.space, camera: this.camera };
+  }
+
+  private dive(vessel: ExpeditionVessel, time: number, diveDirection: number): ExpeditionFrame {
+    this.sub ??= surveySubmarine();
+    if (!this.ocean) {
+      this.ocean = new ExpeditionOcean(this.waves, this.clock, this.sub.root);
+      this.ocean.scene.environment = craftReflections(true);
+      this.ocean.scene.environmentIntensity = 0.64;
+    }
+    const ballast = Math.abs(diveDirection);
+    const fresh = this.pose(
+      this.sub,
+      ballast ? { ...vessel, verticalSpeed: diveDirection * 3.2 } : vessel,
+      time,
+      0,
+    );
+    const { x, y, z } = this.vesselPosition,
+      sn = Math.sin(this.vesselHeading),
+      cs = Math.cos(this.vesselHeading);
+    const wake = THREE.MathUtils.clamp(Math.abs(vessel.speed) / 16, 0, 1);
+    const distance = 16.4 + 2.3 * wake,
+      side = 13.4;
+    this.chaseTarget.set(x - sn * distance + cs * side, y + 5.4, z - cs * distance - sn * side);
+    // Clear the reef on turns, and keep the lens below the air-water boundary once submerged.
+    const floor = expeditionSeafloor(this.chaseTarget.x, this.chaseTarget.z);
+    this.chaseTarget.y = Math.max(floor + 2.2, Math.min(this.chaseTarget.y, Math.max(-1.85, y + 1.8)));
+    const damp = fresh ? 1 : -Math.expm1(-this.dt * 4.8);
+    this.camera.position.lerp(this.chaseTarget, damp);
+    this.camera.position.y = Math.max(
+      this.camera.position.y,
+      expeditionSeafloor(this.camera.position.x, this.camera.position.z) + 1.4,
+    );
+    this.chaseLook.set(x + sn * 6.1, y - 1.65, z + cs * 6.1);
+    this.look.lerp(this.chaseLook, fresh ? 1 : -Math.expm1(-this.dt * 6.2));
+    this.camera.lookAt(this.look);
+    this.setLens(55 + 2.4 * wake);
+    this.ocean.update(time, this.camera.position.y, this.sub.root, vessel.speed, this.dt, ballast);
+    return { scene: this.ocean.scene, camera: this.camera };
   }
 }

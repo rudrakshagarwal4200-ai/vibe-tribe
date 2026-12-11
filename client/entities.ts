@@ -1,11 +1,13 @@
+import { residentRig, type ResidentRig } from './coastal-people.ts';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { JOBS, WEAPONS, entitySize } from '../shared/catalog.ts';
-import type { Box, Entity, Player, WeaponId } from '../shared/types.ts';
+import type { Box, Entity, Player, Vec3, WeaponId } from '../shared/types.ts';
 import { labelTexture } from './world.ts';
 import { animateFirearm, firearmGrips, firearmMotion, poseArm, toolGrips } from './weapon-motion.ts';
 import { poseLeg, unwrapAngle } from './avatar-motion.ts';
+import { cyclePerMetre, footTravel, runBlend, TAU, walkStyle, type WalkStyle } from './gait.ts';
 import { startCollapse, updateCollapse } from './death-motion.ts';
 
 const materials = new Map<string, THREE.MeshStandardMaterial>();
@@ -193,6 +195,7 @@ export function makeEntity(e: Entity): THREE.Group {
 export interface Avatar {
   root: THREE.Group;
   body: THREE.Group;
+  human?: ResidentRig;
   collapse?: ReturnType<typeof startCollapse>;
   seenAlive: boolean;
   head: THREE.Group;
@@ -211,6 +214,9 @@ export interface Avatar {
   job: string;
   wardrobe?: number;
   phase: number;
+  style: WalkStyle;
+  motionClock: number;
+  effort: number;
   speed: number;
   crouch: number;
   airborne: number;
@@ -486,6 +492,9 @@ export function makeAvatar(player: Player): Avatar {
     job: player.job,
     wardrobe: player.wardrobe,
     phase: 0,
+    style: walkStyle(player.id),
+    motionClock: 0,
+    effort: 0,
     speed: 0,
     crouch: Number(player.crouch),
     airborne: Number(!player.grounded),
@@ -496,8 +505,46 @@ export function makeAvatar(player: Player): Avatar {
     labelKey: '',
   };
 }
+export function updateHumanAvatar(avatar: Avatar, player: Player, now = Date.now(), preview = false): void {
+  if (!avatar.human && player.weapon === 'keys' && !player.deadUntil) {
+    // A try-on avatar can have a different outfit from the live player.
+    avatar.human = residentRig(player.id, { wardrobe: avatar.wardrobe, suited: player.job === 'mayor' || player.job === 'boss' });
+    if (avatar.human) avatar.body.add(avatar.human.root);
+  }
+  if (!avatar.human) return;
+  const useHuman = player.weapon === 'keys' && !player.deadUntil;
+  avatar.human.root.visible = useHuman;
+  for (const part of [avatar.head, avatar.torso, avatar.leftLeg, avatar.rightLeg]) part.visible = !useHuman;
+  if (!useHuman) return;
+  const gesture = player.arenaPose || player.emote && player.emote.end > now;
+  const time = preview ? 0 : avatar.motionClock + avatar.style.seed;
+  const heading = avatar.root.rotation.y;
+  const forward = -avatar.velocity.x * Math.sin(heading) - avatar.velocity.z * Math.cos(heading);
+  const side = avatar.velocity.x * Math.cos(heading) - avatar.velocity.z * Math.sin(heading);
+  const arms = gesture ? [ -avatar.leftArm.rotation.x, -avatar.leftForearm.rotation.x, avatar.leftArm.rotation.z,
+    -avatar.rightArm.rotation.x, -avatar.rightForearm.rotation.x, avatar.rightArm.rotation.z ] as [number, number, number, number, number, number] : undefined;
+  avatar.human.pose({ time, phase: avatar.phase, style: avatar.style, stride: THREE.MathUtils.clamp(forward / 3.35, -1, 1) * (1 - avatar.airborne),
+    strafe: THREE.MathUtils.clamp(side / 3.35, -1, 1), crouch: avatar.crouch, jump: avatar.airborne,
+    head: -avatar.pitch, arms });
+}
+
 export function trackAvatarHeading(avatar: Avatar, yaw: number): void {
   avatar.targetYaw = unwrapAngle(avatar.targetYaw, yaw);
+}
+const avatarTarget = new THREE.Vector3();
+const strideVelocity = new THREE.Vector3();
+const footGoal = new THREE.Vector3();
+const verticalAxis = new THREE.Vector3(0, 1, 0);
+const gripShoulder = new THREE.Vector3(), gripOffset = new THREE.Vector3();
+const armReach = 0.28 + Math.hypot(0.3, 0.01) - 0.002;
+
+// The tool keeps its aim while the shoulders twist with a step. Draw it toward
+// the chest just enough for the farther hand to reach, keeping both grips rigid.
+function toolDrawIn(shoulder: THREE.Group, torso: THREE.Matrix4, grip: readonly number[], tool: THREE.Matrix4): number {
+  gripShoulder.copy(shoulder.position).applyMatrix4(torso);
+  gripOffset.fromArray(grip).applyMatrix4(tool).sub(gripShoulder);
+  const forwardReach = Math.sqrt(Math.max(0, armReach ** 2 - gripOffset.x ** 2 - gripOffset.y ** 2));
+  return Math.max(0, -gripOffset.z - forwardReach);
 }
 
 export function updateAvatar(
@@ -507,8 +554,9 @@ export function updateAvatar(
   localPosition: THREE.Vector3,
   now = Date.now(),
   getColliders?: () => readonly Box[],
+  cabinFloor?: Vec3,
 ): void {
-  const dest = new THREE.Vector3(p.x, p.y, p.z);
+  const dest = avatarTarget.copy(cabinFloor ?? p);
   if (p.deadUntil) {
     if (!a.collapse || a.collapse.deadline !== p.deadUntil) {
       a.root.position.copy(dest);
@@ -517,70 +565,82 @@ export function updateAvatar(
     updateCollapse(a, dt);
     return;
   }
-  if (a.collapse) {
+  const respawned = !!a.collapse;
+  if (respawned) {
     a.collapse = undefined;
     a.body.position.set(0, 0, 0);
     a.body.quaternion.identity();
-    a.root.position.copy(dest);
-    a.last.copy(dest);
-    a.velocity.set(0, 0, 0);
-    a.phase = 0;
-    a.crouch = Number(p.crouch);
-    a.airborne = Number(!p.grounded);
-    a.pitch = p.pitch;
-    a.targetYaw = a.root.rotation.y = p.yaw;
   }
   a.seenAlive = true;
-  if (a.root.position.distanceTo(dest) > 5) {
+  if (respawned || a.root.position.distanceToSquared(dest) > 25) {
+    // A fresh pose must not inherit the last life's breathing phase or running lean.
     a.root.position.copy(dest);
     a.last.copy(dest);
     a.velocity.set(0, 0, 0);
     a.phase = 0;
+    a.motionClock = 0;
+    a.speed = 0;
+    a.effort = 0;
     a.crouch = Number(p.crouch);
-    a.airborne = Number(!p.grounded);
+    a.airborne = Number(!p.grounded && !cabinFloor);
     a.pitch = p.pitch;
     a.targetYaw = a.root.rotation.y = p.yaw;
-  } else a.root.position.lerp(dest, 1 - Math.exp(-14 * dt));
-  const velocity = a.root.position.clone().sub(a.last).setY(0).divideScalar(Math.max(dt, 0.001));
+  } else if (cabinFloor) a.root.position.copy(dest);
+  else a.root.position.lerp(dest, 1 - Math.exp(-14 * dt));
+  const velocity = strideVelocity.copy(a.root.position).sub(a.last).setY(0).divideScalar(Math.max(dt, 0.001));
+  // Walk across the ramp at either stop. Horizontal cruise is vehicle motion,
+  // so a standing passenger should never run on the spot inside the cabin.
+  if (cabinFloor && !p.grounded) velocity.set(0, 0, 0);
   velocity.clampLength(0, 8);
+  const previousSpeed = a.speed;
   a.velocity.lerp(velocity, 1 - Math.exp(-10 * dt));
   a.speed = a.velocity.length();
   a.last.copy(a.root.position);
   a.crouch = THREE.MathUtils.damp(a.crouch, Number(p.crouch), 14, dt);
-  a.airborne = THREE.MathUtils.damp(a.airborne, Number(!p.grounded), 14, dt);
+  a.airborne = THREE.MathUtils.damp(a.airborne, Number(!p.grounded && !cabinFloor), 14, dt);
   a.pitch = THREE.MathUtils.damp(a.pitch, p.pitch, 18, dt);
   trackAvatarHeading(a, p.yaw);
   a.root.rotation.y = THREE.MathUtils.damp(a.root.rotation.y, a.targetYaw, 18, dt);
-  const travel = a.velocity.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -a.root.rotation.y);
+  const travel = strideVelocity.copy(a.velocity).applyAxisAngle(verticalAxis, -a.root.rotation.y);
   if (a.speed > 0.001) travel.divideScalar(a.speed);
-  const walking = Math.min(a.speed / 3, 1) * (1 - a.airborne);
-  a.phase = (a.phase + dt * a.speed * 2.8 * (1 - a.airborne)) % (Math.PI * 2);
-  const stride = Math.cos(a.phase) * 0.65 * walking * (1 - a.crouch * 0.78) * -travel.z;
-  a.torso.position.y = 0.785 - a.crouch * 0.33 - walking * (1 - a.crouch) * 0.05;
-  a.torso.rotation.set(-a.crouch * 0.65, 0, 0);
-  const stepLength = walking * (0.28 - a.crouch * 0.12);
-  const footTarget = new THREE.Vector3();
-  for (const [hip, knee, foot, side, offset] of [
-    [a.leftLeg, a.leftShin, a.leftFoot, -1, 0],
-    [a.rightLeg, a.rightShin, a.rightFoot, 1, Math.PI],
-  ] as const) {
-    hip.position.y = a.torso.position.y;
+  const walking = Math.min(a.speed / 2.5, 1) * (1 - a.airborne);
+  const run = runBlend(a.speed) * (1 - a.crouch);
+  const style = a.style;
+  a.motionClock = (a.motionClock + dt) % 1800;
+  const breath = Math.sin(a.motionClock * 1.9 + style.seed);
+  a.effort = THREE.MathUtils.damp(a.effort,
+    THREE.MathUtils.clamp((a.speed - previousSpeed) / Math.max(0.001, dt) / 10, -1, 1), 7, dt);
+  a.phase = (a.phase + dt * a.speed * cyclePerMetre(a.speed, a.crouch, style) * (1 - a.airborne)) % TAU;
+  const wave = Math.sin(a.phase), contact = Math.cos(a.phase);
+  const stride = contact * (0.48 + 0.42 * run) * walking * (1 - a.crouch * 0.65) * -travel.z * style.arm;
+  const sway = wave * walking * style.sway;
+  a.torso.position.set(sway * 0.022, 0.785 - a.crouch * 0.33 - walking * (1 - a.crouch) *
+    (0.066 + run * 0.014 - 0.017 * wave * wave), 0);
+  a.torso.rotation.set(-a.crouch * 0.65 - run * walking * 0.17 + travel.z * a.effort * walking * 0.09
+    + breath * 0.012 * (1 - walking), -contact * walking * (0.075 + 0.065 * run), sway * 0.039);
+  const stepLength = walking * (0.216 + 0.058 * run - a.crouch * 0.09) * style.reach;
+  for (let i = 0; i < 2; i++) {
+    const hip = i ? a.rightLeg : a.leftLeg, knee = i ? a.rightShin : a.leftShin, foot = i ? a.rightFoot : a.leftFoot;
+    const side = i ? 1 : -1, offset = i * Math.PI;
+    hip.position.set(side * 0.108 + sway * 0.017, a.torso.position.y, side * contact * walking * 0.012);
     const cycle = a.phase + offset;
-    footTarget.set(
-      hip.position.x + travel.x * Math.cos(cycle) * stepLength * 0.28,
-      0.079 + Math.max(0, -Math.sin(cycle)) * walking * (0.14 - a.crouch * 0.07) + a.airborne * 0.12,
-      travel.z * Math.cos(cycle) * stepLength - a.crouch * 0.035,
+    const stroke = footTravel(cycle) * stepLength;
+    footGoal.set(
+      side * (0.108 + Math.abs(travel.x) * walking * 0.026) + travel.x * stroke * 0.36,
+      0.079 + Math.max(0, -Math.sin(cycle)) * walking * (0.118 + run * 0.087 - a.crouch * 0.064) + a.airborne * 0.12,
+      travel.z * stroke - a.crouch * 0.035,
     );
-    footTarget.x += side * Math.abs(travel.x) * walking * 0.025;
-    poseLeg(hip, knee, foot, footTarget);
+    poseLeg(hip, knee, foot, footGoal);
   }
   const toolGrip = toolGrips[p.weapon];
   const freeLeftHand = p.weapon === 'keys' || (toolGrip && !toolGrip.left);
-  a.leftArm.rotation.set(freeLeftHand ? -stride * 0.65 : 0.95, 0, 0);
-  a.rightArm.rotation.set(p.weapon === 'keys' ? stride * 0.65 : 1.15, 0, 0);
-  a.leftForearm.rotation.set(freeLeftHand ? 0.12 : 0.48, 0, 0);
-  a.rightForearm.rotation.set(p.weapon === 'keys' ? 0.12 : 0.35, 0, 0);
-  a.head.rotation.set(a.pitch * 0.75 + a.crouch * 0.65, 0, 0);
+  const bend = 0.16 + 0.56 * run * walking + 0.14 * a.crouch;
+  a.leftArm.rotation.set(freeLeftHand ? -stride : 0.95, 0, freeLeftHand ? -0.045 - 0.03 * walking : 0);
+  a.rightArm.rotation.set(p.weapon === 'keys' ? stride : 1.15, 0, p.weapon === 'keys' ? 0.045 + 0.03 * walking : 0);
+  a.leftForearm.rotation.set(freeLeftHand ? bend - stride * 0.14 : 0.48, 0, 0);
+  a.rightForearm.rotation.set(p.weapon === 'keys' ? bend + stride * 0.14 : 0.35, 0, 0);
+  a.head.rotation.set(a.pitch * 0.75 + a.crouch * 0.65 + 0.09 * run - breath * 0.01,
+    -0.72 * a.torso.rotation.y, -0.7 * a.torso.rotation.z);
   a.label.position.y = (p.job === 'cook' ? 2.18 : 2.09) - a.crouch * 0.57;
   if (a.weapon !== p.weapon) {
     if (a.equipment) disposeObject(a.equipment);
@@ -621,6 +681,12 @@ export function updateAvatar(
         .set(toolGrip.left ? -0.03 : 0.19, -0.12 + Math.sin(aim) * 0.12, -toolGrip.reach)
         .add(shoulder);
       a.equipment.updateMatrix();
+      const drawIn = Math.max(toolDrawIn(a.rightArm, a.torso.matrix, toolGrip.right, a.equipment.matrix),
+        toolGrip.left ? toolDrawIn(a.leftArm, a.torso.matrix, toolGrip.left, a.equipment.matrix) : 0);
+      if (drawIn > 0) {
+        a.equipment.position.z += drawIn;
+        a.equipment.updateMatrix();
+      }
       const toTorso = a.torso.matrix.clone().invert().multiply(a.equipment.matrix);
       poseArm(
         a.rightArm,
@@ -854,6 +920,11 @@ export function disposeObject(root: THREE.Object3D): void {
   const shared = new Set(materials.values());
   const owned = new Set<THREE.Material>();
   root.traverse((o) => {
+    if (o instanceof THREE.SkinnedMesh && o.userData.residentGeometry) {
+      o.skeleton.dispose();
+      if (o.userData.residentMaterial && !Array.isArray(o.material)) o.material.dispose();
+      return;
+    }
     if (o instanceof THREE.Mesh) {
       o.geometry.dispose();
       for (const mat of Array.isArray(o.material) ? o.material : [o.material])

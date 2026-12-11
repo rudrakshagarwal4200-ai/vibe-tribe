@@ -1,3 +1,4 @@
+import { residentRig, type ResidentRig } from './coastal-people.ts';
 import * as THREE from 'three';
 import { eyes } from '../shared/movement.ts';
 import {
@@ -11,13 +12,15 @@ import {
 } from '../shared/town-life.ts';
 import type { Box, Vec3 } from '../shared/types.ts';
 import { labelTexture } from './world.ts';
+import { footTravel, walkStyle, type WalkStyle } from './gait.ts';
 
 type Form = 'box' | 'round' | 'cloth' | 'cap';
 type Size = [number, number, number];
 type Palette = { skin: string; hair: string; coat: string; trim: string; lining: string; boots: string };
-type Piece = { form: Form; node: THREE.Object3D; color: THREE.Color };
-type Limb = { hip: THREE.Object3D; knee: THREE.Object3D; arm: THREE.Object3D };
-type NpcVisual = { npc: TownNpc; body: THREE.Object3D; pieces: Piece[]; limbs: Limb[]; label: THREE.Sprite };
+type Piece = { chair: boolean; form: Form; node: THREE.Object3D; color: THREE.Color };
+type Limb = { hip: THREE.Object3D; knee: THREE.Object3D; foot: THREE.Object3D; arm: THREE.Object3D; elbow: THREE.Object3D };
+type NpcVisual = { human?: ResidentRig; npc: TownNpc; body: THREE.Object3D; torso: THREE.Object3D; headJoint: THREE.Object3D;
+  style: WalkStyle; pieces: Piece[]; limbs: Limb[]; label: THREE.Sprite };
 
 const PALETTES: Record<TownNpc['style'], Palette> = {
   mayor: {
@@ -86,8 +89,11 @@ export class TownLife {
   private readonly groups: Record<Form, THREE.InstancedMesh>;
   private readonly shadows: THREE.InstancedMesh;
   private readonly shadowTransform = new THREE.Matrix4();
+  private readonly frustum = new THREE.Frustum();
+  private readonly clipMatrix = new THREE.Matrix4();
+  private readonly bodyBounds = new THREE.Sphere(new THREE.Vector3(), 1.4);
 
-  constructor(scene: THREE.Scene) {
+  constructor(private readonly scene: THREE.Scene) {
     this.visuals = TOWN_NPCS.map(makeNpcVisual);
     const material = new THREE.MeshStandardMaterial({ roughness: 0.92 });
     const batch = (form: Form, geometry: THREE.BufferGeometry) => {
@@ -103,9 +109,12 @@ export class TownLife {
     };
     this.groups = {
       box: batch('box', new THREE.BoxGeometry()),
-      round: batch('round', new THREE.IcosahedronGeometry(0.5, 1)),
-      cloth: batch('cloth', new THREE.CylinderGeometry(0.41, 0.52, 1, 7, 1)),
-      cap: batch('cap', new THREE.CylinderGeometry(0.5, 0.5, 1, 9, 1)),
+      round: batch('round', new THREE.SphereGeometry(0.5, 12, 9)),
+      cloth: batch('cloth', new THREE.LatheGeometry([
+        new THREE.Vector2(0,-0.5), new THREE.Vector2(0.39,-0.5), new THREE.Vector2(0.47,-0.44), new THREE.Vector2(0.50,-0.27),
+        new THREE.Vector2(0.45,0.31), new THREE.Vector2(0.40,0.45), new THREE.Vector2(0.29,0.50), new THREE.Vector2(0,0.50)
+      ], 12)),
+      cap: batch('cap', new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1)),
     };
     this.shadows = new THREE.InstancedMesh(
       new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2).scale(0.35, 1, 0.25),
@@ -118,45 +127,86 @@ export class TownLife {
     scene.add(...Object.values(this.groups), this.shadows, ...this.visuals.map(({ label }) => label));
   }
 
-  update(time: number, camera: Vec3): void {
+  update(time: number, camera: Vec3, view?: THREE.Camera): void {
     const batches = Object.values(this.groups);
+    if (view) {
+      view.updateWorldMatrix(true, false);
+      this.frustum.setFromProjectionMatrix(this.clipMatrix.multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
+    }
     for (const batch of batches) batch.count = 0;
     this.shadows.count = 0;
 
-    for (const { npc, body, pieces, limbs, label } of this.visuals) {
+    for (const visual of this.visuals) {
+      const { npc, body, torso, headJoint, style, pieces, limbs, label } = visual;
+      if (visual.human) visual.human.root.visible = false;
       if (!townNpcActive(npc, time)) {
         label.visible = false;
         continue;
       }
       const pose = townNpcPose(npc, time);
       const distanceSquared = (pose.x - camera.x) ** 2 + (pose.y - camera.y) ** 2 + (pose.z - camera.z) ** 2;
+      this.bodyBounds.center.set(pose.x,pose.y+1.05,pose.z);
+      if (view && !this.frustum.intersectsSphere(this.bodyBounds)) { label.visible=false; continue; }
       label.visible = distanceSquared < LABEL_DISTANCE_SQUARED;
       if (distanceSquared > BODY_DISTANCE_SQUARED) continue;
 
-      if (label.visible) label.position.set(pose.x, pose.y + townNpcAimHeight(npc) + 0.59, pose.z);
+      if (label.visible) {
+        label.position.set(pose.x, pose.y + townNpcAimHeight(npc) + 0.59, pose.z);
+        if (!label.material.map) {
+          label.material.map = labelTexture(
+            (npc.quest === 'giver' ? '!  ' : npc.quest === 'contact' ? '◆  ' : '') + npc.name + ' · ' + npc.role,
+            '#322a30', '#fff1ca', 768, 144, 'bold 54px sans-serif');
+          label.material.needsUpdate = true;
+        }
+      }
       const walking = Boolean(npc.patrol);
       const dancing = npc.event?.kind === 'party';
-      const beat = time / 260 + pose.x;
-      const bounce = walking ? 0.036 * Math.abs(Math.sin(pose.stride)) : dancing ? 0.09 * Math.abs(Math.sin(beat)) : 0;
+      const beat = time / 260 + style.seed;
+      const breath = Math.sin(time * 0.00165 + style.seed);
+      const cycle = pose.stride + style.seed;
+      const weight = Math.sin(cycle);
+      const bounce = walking ? -0.042 + 0.014 * weight * weight : dancing ? 0.065 * Math.abs(Math.sin(beat)) : 0;
       body.position.set(pose.x, pose.y + bounce, pose.z);
       body.rotation.y = pose.heading + (dancing ? Math.sin(beat) * 0.32 : 0);
+      torso.rotation.set(0.013 * breath + (walking ? 0.05 : 0),
+        walking ? 0.074 * Math.cos(cycle) : 0.016 * breath, walking ? -0.036 * weight * style.sway : 0);
+      headJoint.rotation.set(-0.68 * torso.rotation.x, -0.7 * torso.rotation.y + 0.085 * Math.sin(time * 0.00069 + style.seed),
+        -0.70 * torso.rotation.z);
 
       if (walking) {
-        const swing = Math.sin(pose.stride);
         for (let index = 0; index < limbs.length; index++) {
-          const { hip, knee, arm } = limbs[index];
-          const step = index === 0 ? swing : -swing;
-          hip.rotation.x = 0.48 * step;
-          knee.rotation.x = 0.55 * Math.max(0, -step);
-          arm.rotation.x = -0.35 * step;
+          const { hip, knee, foot, arm, elbow } = limbs[index];
+          const phase = cycle + index * Math.PI;
+          const swing = Math.max(0, -Math.sin(phase));
+          const reach = footTravel(phase) * (0.215 + (style.reach - 1) * 0.12);
+          const drop = hip.position.y + bounce - 0.073 - 0.098 * swing;
+          const d = Math.min(0.7099, Math.hypot(reach, drop));
+          hip.rotation.x = -Math.atan2(reach, drop) - Math.acos(THREE.MathUtils.clamp((0.35**2 + d*d - 0.36**2)/(0.70*d), -1, 1));
+          knee.rotation.x = Math.PI - Math.acos(THREE.MathUtils.clamp((0.35**2 + 0.36**2 - d*d)/(2*0.35*0.36), -1, 1));
+          foot.rotation.x = -hip.rotation.x - knee.rotation.x;
+          arm.rotation.x = 0.41 * style.arm * Math.cos(phase);
+          elbow.rotation.x = -0.18 - 0.25 * swing;
         }
       }
       if (dancing) for (const [index, { arm }] of limbs.entries()) {
         arm.rotation.x = -0.6 - 0.5 * Math.sin(beat + index * Math.PI);
       }
 
+      const near = distanceSquared < 48 ** 2;
+      if (near && !visual.human) {
+        visual.human = residentRig(npc.id, { suited: npc.style === 'mayor', shadows: false });
+        if (visual.human) this.scene.add(visual.human.root);
+      }
+      if (near && visual.human) {
+        const seated = npc.style === 'mayor';
+        visual.human.root.visible = true;
+        visual.human.root.position.set(pose.x, pose.y + (seated ? 0 : bounce * 0.42), pose.z);
+        visual.human.root.rotation.y = body.rotation.y + Math.PI;
+        visual.human.pose({ time: time / 1000 + style.seed, phase: cycle, style, stride: walking ? 0.57 : 0, dance: dancing, seated });
+      }
       body.updateMatrixWorld(true);
-      for (const { form, node, color } of pieces) {
+      for (const { form, node, color, chair } of pieces) {
+        if (visual.human?.root.visible && !chair) continue;
         const batch = this.groups[form];
         batch.setMatrixAt(batch.count, node.matrixWorld);
         batch.setColorAt(batch.count, color);
@@ -209,11 +259,15 @@ function makeNpcVisual(npc: TownNpc): NpcVisual {
     parent.add(node);
     return node;
   }
+  const torso = group(body,[0,waist,0]);
+  const headJoint = group(torso,[0,head-waist,0]);
+  let wearable = true;
 
-  function piece(form: Form, color: string, position: Size, size: Size, parent = body) {
-    const node = group(parent, position);
+  function piece(form: Form, color: string, position: Size, size: Size, parent?: THREE.Object3D) {
+    const node = group(parent ?? (!wearable ? body : position[1] > head-0.17 ? headJoint : torso), position);
+    if (!parent && wearable) node.position.y -= node.parent === headJoint ? head : waist;
     node.scale.set(...size);
-    pieces.push({ form, node, color: new THREE.Color(color) });
+    pieces.push({ form, node, color: new THREE.Color(color), chair: !wearable });
     return node;
   }
 
@@ -231,24 +285,27 @@ function makeNpcVisual(npc: TownNpc): NpcVisual {
     piece('box', '#362b2a', [side * 0.065, head + 0.022, 0.162], [0.034, 0.021, 0.012]);
     const hip = group(body, [side * 0.126, waist - 0.04, 0]);
     const knee = group(hip, [0, -0.35, 0]);
-    const arm = group(body, [side * 0.255, waist + 0.42, 0]);
+    const foot = group(knee, [0, -(seated ? 0.42 : 0.36), 0]);
+    const arm = group(torso, [side * 0.246, 0.42, 0]);
+    const elbow = group(arm, [side * 0.024, -0.238, 0]);
     piece('round', palette.coat, [side * 0.012, -0.085, 0], [0.18, 0.26, 0.24], arm);
-    piece('cloth', palette.coat, [side * 0.035, -0.24, 0.015], [0.135, 0.25, 0.15], arm);
-    piece('cap', palette.trim, [side * 0.036, -0.35, 0.015], [0.14, 0.048, 0.15], arm);
-    piece('round', palette.skin, [side * 0.036, -0.405, 0.026], [0.12, 0.12, 0.13], arm);
+    piece('cloth', palette.coat, [0, -0.076, 0.015], [0.135, 0.21, 0.15], elbow);
+    piece('cap', palette.trim, [0, -0.156, 0.015], [0.132, 0.041, 0.15], elbow);
+    piece('round', palette.skin, [0, -0.225, 0.026], [0.108, 0.15, 0.115], elbow);
     piece('cloth', palette.lining, [0, -0.169, 0], [0.192, 0.375, 0.22], hip);
     const bootDrop = seated ? 0.42 : 0.36;
     piece('cloth', palette.boots, [0, -bootDrop / 2, 0], [0.157, bootDrop + 0.035, 0.165], knee);
-    piece('round', palette.boots, [0, -bootDrop, 0.07], [0.18, 0.14, 0.29], knee);
+    piece('round', palette.boots, [0, 0, 0.06], [0.18, 0.14, 0.29], foot);
     if (seated) {
       hip.rotation.x = -Math.PI / 2;
       knee.rotation.x = Math.PI / 2;
       arm.rotation.x = -0.51;
     }
-    limbs.push({ hip, knee, arm });
+    limbs.push({ hip, knee, foot, arm, elbow });
   }
 
   if (seated) {
+    wearable = false;
     const oak = '#67472e';
     piece('box', oak, [0, 0.43, -0.08], [0.67, 0.13, 0.66]);
     piece('box', '#874253', [0, 0.507, -0.075], [0.62, 0.072, 0.56]);
@@ -261,6 +318,7 @@ function makeNpcVisual(npc: TownNpc): NpcVisual {
       piece('box', oak, [side * 0.326, 0.67, -0.033], [0.11, 0.083, 0.59]);
       piece('box', oak, [side * 0.326, 0.55, 0.22], [0.09, 0.24, 0.09]);
     }
+    wearable = true;
     piece('cap', palette.coat, [0, head + 0.191, -0.02], [0.37, 0.125, 0.34]);
     piece('cap', palette.trim, [0, head + 0.139, -0.018], [0.39, 0.041, 0.365]);
     piece('round', palette.trim, [0, waist + 0.318, 0.18], [0.13, 0.13, 0.047]);
@@ -282,18 +340,10 @@ function makeNpcVisual(npc: TownNpc): NpcVisual {
     piece('box', palette.trim, [0.292, waist + 0.23, 0.105], [0.118, 0.04, 0.033]);
   }
 
-  const texture = labelTexture(
-    (npc.quest === 'giver' ? '!  ' : npc.quest === 'contact' ? '◆  ' : '') + npc.name + ' · ' + npc.role,
-    '#322a30',
-    '#fff1ca',
-    768,
-    144,
-    'bold 54px sans-serif',
-  );
   const label = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: texture, depthWrite: false, toneMapped: false }),
+    new THREE.SpriteMaterial({ depthWrite: false, toneMapped: false }),
   );
   label.scale.set(2.38, 0.445, 1);
   label.visible = false;
-  return { npc, body, pieces, limbs, label };
+  return { npc, body, torso, headJoint, style: walkStyle(npc.id), pieces, limbs, label };
 }

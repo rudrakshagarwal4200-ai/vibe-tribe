@@ -171,6 +171,11 @@ small {
   z-index: 1;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.8' filter='url(%23n)'/%3E%3C/svg%3E");
 }
+/* A full-window grain layer forces an extra UHD blend over every game frame.
+   The entry still uses the paper grain; in the world the materials carry the texture. */
+body.playing .film-grain {
+  display: none;
+}
 .entry {
   --accent: #ffac90;
   position: fixed;
@@ -2838,29 +2843,68 @@ body.arriving .hud-bottom {
   margin-top: 0.65rem;
 }
 
+/* Share tracks between controls so optional actions can grow without covering the world controls. */
+#hud {
+  --hud-edge: clamp(0.65rem, 2vw, 1.7rem);
+  --hud-gap: clamp(0.5rem, 1vw, 0.875rem);
+  --hud-map-size: clamp(5.5rem, 12vw, 10.25rem);
+  --hud-phone-size: 54px;
+  --hud-right: max(var(--hud-edge), env(safe-area-inset-right));
+  --hud-bottom: max(var(--hud-edge), env(safe-area-inset-bottom));
+  --hud-left: max(var(--hud-edge), env(safe-area-inset-left));
+  display: grid;
+  grid-template:
+    'map district actions' auto
+    'map voice    actions' auto
+    '.   .        .      ' minmax(0, 1fr)
+    / var(--hud-map-size) minmax(0, 1fr) fit-content(50%);
+  gap: var(--hud-gap);
+  align-items: start;
+  padding: max(var(--hud-edge), env(safe-area-inset-top)) var(--hud-right) var(--hud-bottom) var(--hud-left);
+}
+#hud .hud-top { display: contents; }
+#hud .minimap-wrap { grid-area: map; position: relative; inset: auto; width: 100%; }
+#hud .hud-top .district-label { grid-area: district; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#hud .district-top-actions {
+  grid-area: actions;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+}
+#hud .district-top-actions > button, #hud #admin-hud button, #hud .voice-hud > button { min-height: 44px; }
+#hud .voice-hud { grid-area: voice; position: static; width: min(100%, 265px); }
+#hud .hud-bottom {
+  inset: auto var(--hud-right) var(--hud-bottom) var(--hud-left);
+  display: grid;
+  grid-template: 'vitals keys .' auto / minmax(0, 1fr) max-content minmax(var(--hud-phone-size), 1fr);
+  align-items: end;
+  gap: var(--hud-gap);
+}
+#hud .vitals { grid-area: vitals; min-width: 0; max-width: 100%; }
+#hud-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#hud .quick-keys { grid-area: keys; position: static; translate: none; justify-self: center; max-width: 100%; }
+#hud .phone-launcher { right: var(--hud-right); bottom: var(--hud-bottom); width: var(--hud-phone-size); height: var(--hud-phone-size); }
+
 @media (max-width: 700px) {
-  .district-top-actions {
-    display: grid;
-    grid-template-columns: auto auto;
-    flex-shrink: 0;
+  #hud {
+    --hud-map-size: clamp(5rem, 18vw, 6.625rem);
+    grid-template:
+      'map      actions actions' auto
+      'district voice   voice  ' auto
+      '.        .       .      ' minmax(0, 1fr)
+      'vitals   vitals  phone  ' auto
+      'keys     keys    keys   ' auto
+      / var(--hud-map-size) minmax(0, 1fr) var(--hud-phone-size);
   }
-  #admin-hud {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    justify-self: end;
-  }
-  .district-top-actions > button,
-  #admin-hud button {
-    min-height: 44px;
-  }
-  .server-chip {
-    inline-size: 7.15rem;
-    padding-inline: 0.45rem;
-  }
-  .hud-top .district-label {
-    min-width: 0;
-    margin-left: 0;
-    overflow-wrap: anywhere;
+  #hud .hud-bottom { display: contents; }
+  #hud .vitals { align-self: center; }
+  #hud .phone-launcher { grid-area: phone; position: relative; inset: auto; }
+  #hud .district-top-actions .server-chip { inline-size: auto; padding-inline: 0.45rem; }
+  #hud .quick-keys { flex-wrap: wrap; justify-content: center; }
+  @media (max-width: 360px) {
+    #hud .quick-keys button { flex-direction: column; gap: 0.15rem; min-width: 44px; }
   }
   .score-head {
     display: none;

@@ -1,5 +1,7 @@
+import { preloadResidents } from './coastal-people.ts';
 import { accountSession, browserStorage } from './storage.ts';
 import { isRoadArrow, movementAxes } from './movement-keys.ts';
+import { DistrictRenderScale } from './render-scale.ts';
 import { RoomTour } from './room-tour.ts';
 import { FieldBook } from './field-book.ts';
 import { gameUrl, gameSocket } from './game-origin.ts';
@@ -23,9 +25,13 @@ import { BICYCLE_STANDS, gasStationAt } from '../shared/roadside.ts';
 import { SHOWCASE_ISLAND } from '../shared/showcase.ts';
 import { AirTravel } from './air-travel.ts';
 import { Shuttle } from './shuttle.ts';
+import { SessionRetry } from './session-retry.ts';
 import { createCarFactory } from './car-model.ts';
 import { DistrictVehicles } from './road-vehicle.ts';
 import { LocalVehiclePose } from './vehicle-pose.ts';
+import { RenderBudget } from './render-budget.ts';
+import { StreetColliders } from './street-colliders.ts';
+import { cyclePerMetre, walkStyle } from './gait.ts';
 import * as THREE from 'three';
 import '@fontsource-variable/space-grotesk/wght.css';
 import '@fontsource/barlow/400.css';
@@ -36,11 +42,13 @@ import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/800.css';
 import './style.css';
+import './coastal.css';
 import { City } from './world.ts';
 import { createDistrictMap } from './district-map.ts';
 import {
   disposeObject,
   makeAvatar,
+  updateHumanAvatar,
   makeEntity,
   updateAvatar,
   trackAvatarHeading,
@@ -50,6 +58,7 @@ import { GameAudio } from './audio.ts';
 import { ProximityVoice } from './voice.ts';
 import { UI, type AimTarget } from './ui.ts';
 import { faceEntrance, residenceAtRing, residenceExitAt } from './residence-entrance.ts';
+import { houseDoorGuidance } from './house-access.ts';
 import { EYE_HEIGHT, JOBS, PROPS, PROTOCOL, TICK_RATE, WEAPONS, entitySize } from '../shared/catalog.ts';
 import {
   VIBE_BLOCKS,
@@ -73,6 +82,7 @@ import type {
   Player,
   ServerMessage,
   Snapshot,
+  Vec3,
 } from '../shared/types.ts';
 
 const ui = new UI();
@@ -124,7 +134,7 @@ ui.onVoice = (command, id) => {
   else if (command === 'mute' && id) voice.toggleMute(id);
 };
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(ui.settings.fov, innerWidth / innerHeight, 0.06, 420);
+const camera = new THREE.PerspectiveCamera(ui.settings.fov, innerWidth / innerHeight, 0.06, 760);
 const arenaCamera = new THREE.PerspectiveCamera(49, innerWidth / innerHeight, 0.06, 420);
 arenaCamera.position.set(ARENA.x, 5.9, ARENA.z + 10.6);
 arenaCamera.lookAt(ARENA.x, 0.9, ARENA.z);
@@ -133,11 +143,31 @@ window.addEventListener('resize', () => {
   arenaCamera.updateProjectionMatrix();
 });
 camera.rotation.order = 'YXZ';
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
-renderer.shadowMap.enabled = true;
+// A multisampled UHD color/depth buffer is expensive on shared-memory GPUs.
+// Use display density for edge detail at UHD and keep MSAA on smaller desktops.
+const msaa = innerWidth * innerHeight * devicePixelRatio ** 2 < 2560 * 1440;
+const renderer = new THREE.WebGLRenderer({ antialias: msaa, powerPreference: 'high-performance' });
+const renderBudget = new RenderBudget();
+const gl = renderer.getContext();
+const bufferLimit = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+const renderScale = new DistrictRenderScale();
+function resizeWorld(): void {
+  const mode = ui.settings.quality;
+  renderBudget.configure(mode, innerWidth, innerHeight, devicePixelRatio, bufferLimit);
+  renderScale.setQuality(mode === 'low' ? 'low' : 'high');
+  const ratio = mode === 'low' ? Math.min(renderBudget.ratio, 1) * renderScale.pixelRatio(1) : renderBudget.ratio;
+  if (renderer.getPixelRatio() !== ratio || renderer.domElement.width !== Math.floor(innerWidth * ratio) ||
+      renderer.domElement.height !== Math.floor(innerHeight * ratio)) {
+    renderer.setDrawingBufferSize(innerWidth, innerHeight, ratio);
+  }
+  ui.setSceneResolution(renderer.domElement.width, renderer.domElement.height);
+}
+renderer.domElement.style.width = renderer.domElement.style.height = '100%';
+resizeWorld();
+renderer.shadowMap.enabled = ui.settings.quality === 'high';
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+let lastShadowFrame = -Infinity;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.13;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -146,6 +176,7 @@ renderer.info.autoReset = false;
 ui.el('viewport').append(renderer.domElement);
 const city = new City(scene, renderer);
 const townLife = new TownLife(scene);
+void preloadResidents();
 const studioDecor = new StudioDecorScene(scene);
 const roomTour = new RoomTour(() => ui.open('studio'));
 let draftInView: Parameters<typeof ui.studio.applyPreview>[0];
@@ -172,6 +203,7 @@ ui.venues.tryOn = (id) => {
   model.root.position.set(0, 0, 0);
   model.root.rotation.y = -0.24;
   model.label.visible = false;
+  updateHumanAvatar(model, { ...me, weapon: 'keys' }, Date.now(), true);
   const key = new THREE.DirectionalLight('#fff0d8', 2);
   key.position.set(-2, 3, -3);
   preview.add(model.root, new THREE.HemisphereLight('#f4edff', '#686d81', 2.2), key);
@@ -236,7 +268,7 @@ const shuttle = new Shuttle(scene, {
 const entityVisuals = new Map<string, THREE.Group>();
 const avatars = new Map<string, Avatar>();
 let localAvatar: Avatar | undefined;
-let thirdPerson = false;
+let thirdPerson = browserStorage.get('camera-view') !== 'first';
 const thirdView = new THREE.Vector3();
 const viewBoom = new THREE.Vector3();
 const viewDirection = new THREE.Vector3();
@@ -258,7 +290,7 @@ let socket: WebSocket | undefined,
   myId = '',
   state: Snapshot | undefined,
   me: Player | undefined;
-let predicted: Motion = { x: 0, y: 0, z: 24, vy: 0, grounded: true };
+let predicted: Motion & { crouch: boolean } = { x: 0, y: 0, z: 24, vy: 0, grounded: true, crouch: false };
 let driven: RoadVehicle | undefined;
 let pending: Input[] = [],
   seq = 0,
@@ -323,9 +355,7 @@ const serverNow = () => Date.now() + clockOffset;
 let accountToken = accountSession.get();
 let intentionallyClosed: WebSocket | undefined;
 let recovering = false;
-let reconnectAttempts = 0;
-let reconnectTimer: number | undefined;
-const reconnectDelays = [500, 1250, 2500, 5000, 10_000, 18_000, 20_000, 20_000, 20_000];
+const sessionRetry = new SessionRetry((run, ms) => window.setTimeout(run, ms), id => window.clearTimeout(id));
 function send(message: ClientMessage): boolean {
   if (socket?.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify(message));
@@ -440,8 +470,9 @@ ui.onSettings = () => {
   camera.fov = thirdPerson ? ui.settings.thirdFov : ui.settings.fov;
   camera.updateProjectionMatrix();
   renderer.shadowMap.enabled = ui.settings.quality === 'high';
-  city.setQuality(ui.settings.quality);
-  renderer.setPixelRatio(Math.min(devicePixelRatio, ui.settings.quality === 'high' ? 1.6 : 1));
+  resizeWorld();
+  city.setQuality(renderBudget.detailedScene ? 'high' : 'low', ui.settings.quality === 'auto');
+  if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
 };
 ui.onSettings();
 
@@ -464,9 +495,7 @@ async function refreshStatus(): Promise<void> {
 }
 void refreshStatus();
 async function leaveSession(): Promise<void> {
-  window.clearTimeout(reconnectTimer);
-  reconnectTimer = undefined;
-  reconnectAttempts = 0;
+  sessionRetry.reset();
   recovering = false;
   if (!socket || socket.readyState === WebSocket.CLOSED) return;
   const ws = socket;
@@ -529,6 +558,7 @@ ui.onConnect = (name, password, account = false) => connect(name, password, acco
 function connect(name: string, password: string, account: boolean, retry: boolean): void {
   if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) return;
   if (!retry) {
+    sessionRetry.reset();
     ui.clearSession();
     audio.init();
     void voice.prepare();
@@ -550,17 +580,18 @@ function connect(name: string, password: string, account: boolean, retry: boolea
   const ws = (socket = new WebSocket(gameSocket('/ws')));
   let rejection = '';
   let welcomed = false;
-  ws.addEventListener('open', () =>
+  ws.addEventListener('open', () => {
+    if (ws !== socket || ws === intentionallyClosed) return;
     send({
       type: 'join',
       name,
       password,
       account,
       token: account ? accountToken : browserStorage.get('token') ?? undefined,
-    }),
-  );
+    });
+  });
   ws.addEventListener('message', (event) => {
-    if (socket !== ws) return;
+    if (socket !== ws || ws === intentionallyClosed) return;
     let msg: ServerMessage;
     try {
       msg = JSON.parse(event.data);
@@ -575,7 +606,7 @@ function connect(name: string, password: string, account: boolean, retry: boolea
       }
       myId = msg.id;
       welcomed = true;
-      reconnectAttempts = 0;
+      sessionRetry.reset();
       recovering = false;
       phone.setNumber(msg.phoneNumber);
       ui.setHouseRequests([]);
@@ -605,6 +636,9 @@ function connect(name: string, password: string, account: boolean, retry: boolea
         ui.open('pause');
       }
       send({ type: 'island', action: 'state' });
+    } else if (msg.type === 'billboard-state') {
+      city.billboards.receive(msg.campaigns);
+      ui.receiveBillboards(msg.campaigns);
     } else if (msg.type === 'state') receiveState(msg);
     else if (msg.type === 'delta' && state) receiveState(applyDelta(state, msg));
     else if (msg.type === 'phone-state') {
@@ -685,19 +719,18 @@ function connect(name: string, password: string, account: boolean, retry: boolea
     const retryable = [1001, 1005, 1006, 1011, 1012, 1013].includes(event.code) ||
       ['Heartbeat timed out', 'Join timed out'].includes(event.reason) ||
       (retry && rejection.startsWith('This identity is already connected.'));
-    if (ws !== intentionallyClosed && (welcomed || retry) && retryable && reconnectAttempts < reconnectDelays.length) {
+    if (ws !== intentionallyClosed && (welcomed || retry) && retryable) {
       if (!recovering) ui.notice('Connection interrupted. Reconnecting…');
       recovering = true;
-      const delay = reconnectDelays[reconnectAttempts++];
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = undefined;
-        connect(name, password, account, true);
-      }, delay);
+      pending = [];
+      sessionRetry.schedule(() => {
+        if (socket === ws && recovering && ws !== intentionallyClosed) connect(name, password, account, true);
+      });
       return;
     }
     recovering = false;
-    reconnectAttempts = 0;
-    if (event.reason === 'Session ended' || rejection.startsWith('Your account session expired.')) {
+    sessionRetry.reset();
+    if (event.reason === 'Session ended' || event.reason === 'Account session changed' || rejection.startsWith('Your account session expired.')) {
       accountToken = undefined;
       accountSession.set();
     }
@@ -772,11 +805,20 @@ function entityBox(e: Entity): Box {
     d: Math.abs(m[2]) * w + Math.abs(m[6]) * h + Math.abs(m[10]) * d,
   };
 }
-function colliders(): Box[] {
+const streets = new StreetColliders(VIBE_BLOCKS);
+let indexedLayout = studioDecor.colliders;
+let interiors = new StreetColliders([...city.homes.colliders, ...indexedLayout]);
+function roomColliders(position: Pick<Vec3, 'x' | 'z'>): readonly Box[] {
+  if (indexedLayout !== studioDecor.colliders) {
+    indexedLayout = studioDecor.colliders;
+    interiors = new StreetColliders([...city.homes.colliders, ...indexedLayout]);
+  }
+  return interiors.around(position);
+}
+function colliders(position?: Pick<Vec3, 'x' | 'z'>): Box[] {
   return [
-    ...VIBE_BLOCKS,
-    ...city.homes.colliders,
-    ...studioDecor.colliders,
+    ...(position ? streets.around(position) : VIBE_BLOCKS),
+    ...(position ? roomColliders(position) : [...city.homes.colliders, ...studioDecor.colliders]),
     ...(state?.doors.filter((d) => !d.open).map(doorBox) ?? []),
     ...(me && state ? houseEntryBarriers(me, predicted, state.doors, serverNow()) : []),
     ...(state?.entities.filter((e) => !(e.fading && e.fadeUntil > serverNow())).map(entityBox) ?? []),
@@ -804,13 +846,18 @@ function receiveState(snapshot: Snapshot): void {
   clockOffset = snapshot.time - Date.now() + ping / 2;
   pending = pending.filter((i) => i.seq > p.seq);
   const previousPrediction = predicted, previousVehicle = driven;
-  predicted = { x: p.x, y: p.y, z: p.z, vy: p.vy, vx: p.vx, vz: p.vz, grounded: p.grounded };
+  predicted = { x: p.x, y: p.y, z: p.z, vy: p.vy, vx: p.vx, vz: p.vz, grounded: p.grounded, crouch: p.crouch };
   driven = p.vehicle ? { ...p.vehicle } : undefined;
   districtVehicles.prune(new Set(snapshot.players.map((player) => player.id)));
   if (shuttle.riding !== wasRiding) pending = [];
-  if (!p.deadUntil && !p.arrestedUntil && !shuttle.riding && !mission.overridesMovement && !tournament.playing) {
-    const boxes = colliders();
-    for (const input of pending) predictMovement(input, boxes);
+  if (pending.length && !p.deadUntil && !p.arrestedUntil && !shuttle.riding && !mission.overridesMovement && !tournament.playing) {
+    let cell = streets.around(predicted);
+    let boxes = colliders(predicted);
+    for (const input of pending) {
+      const next = streets.around(predicted);
+      if (next !== cell) { cell = next; boxes = colliders(predicted); }
+      predictMovement(input, boxes);
+    }
   }
   vehiclePose.reconcile(previousPrediction, previousVehicle, predicted, driven);
   if (
@@ -818,7 +865,7 @@ function receiveState(snapshot: Snapshot): void {
     (!shuttle.riding && !wasRiding &&
       cameraPos.distanceTo(new THREE.Vector3(predicted.x, predicted.y + EYE_HEIGHT, predicted.z)) > 4)
   )
-    cameraPos.set(predicted.x, predicted.y + (p.crouch ? 1.02 : EYE_HEIGHT), predicted.z);
+    cameraPos.set(predicted.x, predicted.y + (predicted.crouch ? 1.02 : EYE_HEIGHT), predicted.z);
   if (p.health < lastHealth && !first) {
     document.body.classList.add('hurt');
     setTimeout(() => document.body.classList.remove('hurt'), 240);
@@ -876,8 +923,10 @@ function makeInput(): Input {
   };
 }
 function predictMovement(input: Input, boxes: Box[]): void {
-  if (driven) driveVehicle(predicted, driven, input, 1 / TICK_RATE, boxes);
-  else movePlayer(predicted, input, 1 / TICK_RATE, boxes, Boolean(state?.districtClock));
+  if (driven) {
+    predicted.crouch = false;
+    driveVehicle(predicted, driven, input, 1 / TICK_RATE, boxes);
+  } else predicted.crouch = movePlayer(predicted, input, 1 / TICK_RATE, boxes, Boolean(state?.districtClock));
 }
 function useResidenceEntrance(id: string): void {
   if (!state || !me || me.deadUntil || driven || shuttle.riding) return;
@@ -920,9 +969,9 @@ function aim(): AimTarget | undefined {
     maxRange = ['physgun', 'toolgun'].includes(me.weapon) ? 12 : 3.4;
   let nearest = maxRange,
     target: AimTarget | undefined;
-  const npc = townLife.target({ ...predicted, crouch: me.crouch }, dir, serverNow(), colliders());
+  const npc = townLife.target(predicted, dir, serverNow(), colliders(predicted));
   if (npc) return { kind: 'npc', id: npc.id, title: npc.name, detail: npc.role, hint: 'E  Talk' };
-  for (const b of [...VIBE_BLOCKS, ...city.homes.colliders, ...studioDecor.colliders]) {
+  for (const b of [...streets.around(origin), ...roomColliders(origin)]) {
     const t = rayBox(origin, dir, b, nearest);
     if (t !== null) nearest = t;
   }
@@ -944,7 +993,7 @@ function aim(): AimTarget | undefined {
             : houseFor(d.id)
               ? 'Available to occupy · Entrance ring'
               : 'Entrance',
-      hint: 'E  ' + (d.open ? 'Close' : 'Open') + ' door     C  Options',
+      hint: houseDoorGuidance(me, predicted, d, serverNow()) ?? ('E  ' + (d.open ? 'Close' : 'Open') + ' door     C  Options'),
     };
   }
   const device = aimedTownDevice(origin, dir, nearest);
@@ -1094,6 +1143,7 @@ document.addEventListener('keydown', (event) => {
     if (event.code === 'KeyP') ui.onPhone();
     else if (!phone.isOpen && !shuttle.riding) {
       thirdPerson = !thirdPerson;
+      browserStorage.set('camera-view', thirdPerson ? 'third' : 'first');
       ui.onSettings();
     }
     return;
@@ -1114,7 +1164,8 @@ document.addEventListener('keydown', (event) => {
     F2: 'fov',
     ...(ui.isAdmin ? { F3: 'admin' } : {}),
     KeyM: 'map',
-    Tab: 'players',
+    // An open dialog owns Tab even if a server update just replaced its focused control.
+    ...(!ui.menu ? { Tab: 'players' } : {}),
     KeyC: 'context',
   };
   if (menus[event.code] && (ui.playing || event.code === 'F1')) {
@@ -1308,24 +1359,40 @@ document.addEventListener(
   { passive: false },
 );
 window.addEventListener('blur', releaseControls);
+window.addEventListener('online', () => sessionRetry.wake());
+window.addEventListener('focus', () => sessionRetry.wake());
 window.addEventListener('pagehide', () => {
   voice.disconnect();
   theater.reset();
 });
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) sessionRetry.wake();
   heartbeat();
+  renderBudget.resetSamples();
+  renderScale.pause();
   if (document.hidden) releaseControls();
 });
 window.addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   airTravel.resize(innerWidth, innerHeight);
-  renderer.setSize(innerWidth, innerHeight);
+  resizeWorld();
+  city.setQuality(renderBudget.detailedScene ? 'high' : 'low', ui.settings.quality === 'auto');
 });
+let graphicsPaused = false;
 renderer.domElement.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
-  ui.notice('Graphics context lost. Reload the page to reconnect.', 'error');
+  graphicsPaused = true;
+  ui.notice('Graphics paused. Your district session is still connected.');
   releaseControls();
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  graphicsPaused = false;
+  renderBudget.resetSamples();
+  renderScale.pause();
+  resizeWorld();
+  renderer.shadowMap.needsUpdate = true;
+  ui.notice('Graphics restored.');
 });
 
 function updateThirdCamera(boxes: Box[]): void {
@@ -1398,15 +1465,30 @@ function flyover(): void {
   camera.lookAt(flightLook.x * 0.25, 3, flightLook.z * 0.24);
 }
 
+const frameTarget = new THREE.Vector3();
+const entityTurn = new THREE.Quaternion();
+const voiceUp = new THREE.Vector3();
+let localWalkId = '', localWalk = walkStyle('');
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  const dt = THREE.MathUtils.clamp((now - lastFrame) / 1000, 0, 0.1);
+  if (document.hidden || graphicsPaused) { lastFrame = now; accumulator = 0; return; }
+  const frameSeconds = (now - lastFrame) / 1000;
+  let resized = false;
+  if (ui.settings.quality === 'low') {
+    if (me && ui.playing && arrived && !recovering && !ui.menu) resized = renderScale.sample(frameSeconds * 1000);
+    else renderScale.pause();
+  } else if (ui.menu !== 'map') resized = renderBudget.sample(frameSeconds);
+  if (resized) {
+    resizeWorld();
+    city.setQuality(renderBudget.detailedScene ? 'high' : 'low', ui.settings.quality === 'auto');
+  }
+  const dt = THREE.MathUtils.clamp(frameSeconds, 0, 0.1);
   lastFrame = now;
   elapsed += dt;
   accumulator = Math.min(accumulator + dt, 0.12);
   hudTimer += dt;
   if (me && state && ui.playing && !recovering) {
-    const boxes = colliders();
+    const boxes = colliders(predicted);
     const beforeX = predicted.x;
     const beforeZ = predicted.z;
     while (accumulator >= 1 / TICK_RATE) {
@@ -1425,12 +1507,13 @@ function frame(now: number): void {
       nextFire = now + WEAPONS[me.weapon].delay;
     }
     const travel = Math.hypot(predicted.x - beforeX, predicted.z - beforeZ);
-    const sprinting = keys.has('ShiftLeft') || keys.has('ShiftRight');
-    if (!driven && !shuttle.riding && controlsActive() && !ui.menu && predicted.grounded) stepTimer += travel;
-    const stride = sprinting ? 1.8 : 1.55;
-    if (stepTimer > stride) {
+    if (localWalkId !== me.id) { localWalkId = me.id; localWalk = walkStyle(me.id); stepTimer = 0; }
+    if (!driven && !shuttle.riding && controlsActive() && !ui.menu && predicted.grounded) {
+      stepTimer += travel * cyclePerMetre(Math.hypot(predicted.vx ?? 0, predicted.vz ?? 0), Number(predicted.crouch), localWalk);
+    }
+    if (stepTimer >= Math.PI) {
       audio.footstep();
-      stepTimer %= stride;
+      stepTimer %= Math.PI;
     }
     const moving =
       !driven &&
@@ -1439,17 +1522,22 @@ function frame(now: number): void {
       !ui.menu &&
       predicted.grounded &&
       (keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD'));
-    const bob = moving ? Math.sin((stepTimer / stride) * Math.PI * 2) * 0.016 : 0;
+    const worldTime = serverNow();
+    const rider = shuttle.riderPosition(me, worldTime);
     const ridePose = driven ? vehiclePose.at(predicted, driven, accumulator * TICK_RATE, dt) : undefined;
+    const roadModel = districtVehicles.update(me.id, ridePose ?? predicted, driven, dt, ridePose?.heading);
+    const anchor = roadModel?.position ?? rider ?? predicted;
     const bicycle = !!driven && roadVehicleKind(driven.car, driven.kind) === 'bike';
-    if (ridePose) cameraPos.set(ridePose.x, ridePose.y + (bicycle ? 1.13 : EYE_HEIGHT), ridePose.z);
-    else {
-      const targetCamera = new THREE.Vector3(predicted.x, predicted.y + (me.crouch ? 1.02 : EYE_HEIGHT) + bob, predicted.z);
-      cameraPos.lerp(targetCamera, 1 - Math.exp(-25 * dt));
-    }
+    const bob = moving && !reducedMotion.matches ? Math.sin(stepTimer) ** 2 * 0.023 : 0;
+    const targetCamera = frameTarget.set(anchor.x, anchor.y + (bicycle ? 1.13 : predicted.crouch ? 1.02 : EYE_HEIGHT) + bob, anchor.z);
+    if (rider || ridePose) cameraPos.copy(targetCamera);
+    else cameraPos.lerp(targetCamera, 1 - Math.exp(-25 * dt));
     playerRotation.setFromEuler(playerEuler.set(pitch, yaw, 0, 'YXZ'));
     if (arrived) {
-      if (ridePose) updateDrivingCamera(boxes, ridePose.heading, bicycle);
+      if (driven && ridePose) {
+        const heading = bicycle ? ridePose.heading : districtVehicles.cameraHeading(driven, ridePose.heading, dt);
+        updateDrivingCamera(boxes, heading, bicycle);
+      }
       else if (thirdPerson) updateThirdCamera(boxes);
       else {
         camera.position.copy(cameraPos);
@@ -1467,23 +1555,23 @@ function frame(now: number): void {
     for (const e of state.entities) {
       const visual = entityVisuals.get(e.id);
       if (visual) {
-        visual.position.lerp(new THREE.Vector3(e.x, e.y, e.z), 1 - Math.exp(-18 * dt));
-        visual.quaternion.slerp(new THREE.Quaternion(e.q.x, e.q.y, e.q.z, e.q.w), 1 - Math.exp(-18 * dt));
+        visual.position.lerp(frameTarget.set(e.x, e.y, e.z), 1 - Math.exp(-18 * dt));
+        visual.quaternion.slerp(entityTurn.set(e.q.x, e.q.y, e.q.z, e.q.w), 1 - Math.exp(-18 * dt));
       }
     }
     for (const other of state.players) {
       const a = avatars.get(other.id);
       const self = other.id === myId;
-      districtVehicles.update(other.id, self ? ridePose ?? predicted : other, self ? driven : other.vehicle, dt,
-        self ? ridePose?.heading : undefined);
+      if (!self) districtVehicles.update(other.id, other, other.vehicle, dt);
       if (a && other.vehicle) {
         a.root.visible = false;
         a.root.position.set(other.x, other.y, other.z);
         a.last.copy(a.root.position);
       } else if (a) {
         a.root.visible = true;
-        updateAvatar(a, other, dt, cameraPos, serverNow(), colliders);
+        updateAvatar(a, other, dt, cameraPos, worldTime, colliders, shuttle.riderPosition(other, worldTime));
         applyEmote(a, other);
+        updateHumanAvatar(a, other, worldTime);
       }
     }
     if ((thirdPerson || tournament.playing) && arrived && !me.deadUntil && !driven) {
@@ -1494,8 +1582,9 @@ function frame(now: number): void {
         scene.add(localAvatar.root);
       }
       localAvatar.root.visible = true;
-      updateAvatar(localAvatar, local, dt, cameraPos, serverNow(), colliders);
+      updateAvatar(localAvatar, local, dt, cameraPos, worldTime, colliders, shuttle.riderPosition(me, worldTime));
       applyEmote(localAvatar, local);
+      updateHumanAvatar(localAvatar, local, worldTime);
       localAvatar.label.visible = false;
     } else if (localAvatar) localAvatar.root.visible = false;
     if (hudTimer > 0.1) {
@@ -1504,6 +1593,7 @@ function frame(now: number): void {
         { ...state, time: serverNow() },
         { ...me, x: predicted.x, y: predicted.y, z: predicted.z, yaw },
         ping,
+        driven?.heading,
       );
       districtVehicles.showControls(!!driven && controlsActive() && !ui.menu && !ui.chatOpen);
       phoneQuests.update(serverNow());
@@ -1526,7 +1616,7 @@ function frame(now: number): void {
       voice.updateListener(
         cameraPos,
         direction(yaw, pitch),
-        new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion),
+        voiceUp.set(0, 1, 0).applyQuaternion(camera.quaternion),
       );
     }
     ui.el('progress').hidden = progressEnd <= serverNow();
@@ -1536,7 +1626,9 @@ function frame(now: number): void {
     if (now - connectedAt > 1000 && now - lastInputTime > 1000) keys.clear();
   } else {
     accumulator = 0;
-    flyover();
+    // Hold the last playable view through reconnect and the gap before the first
+    // replacement snapshot. The attract camera is only for the entry screen.
+    if (!ui.playing || !arrived && !recovering) flyover();
   }
   for (let i = shotLines.length - 1; i >= 0; i--)
     if (shotLines[i].until <= now) {
@@ -1552,19 +1644,24 @@ function frame(now: number): void {
   const worldNow = serverNow();
   mission.update(worldNow);
   const expeditionView = state?.expedition;
-  city.setDaylight(expeditionView?.mode === 'space' ? 0.75 : state?.districtClock ? districtPhase(state.districtClock, worldNow) : 0.75);
+  city.billboards.update(worldNow);
+  city.setDaylight(expeditionView?.mode === 'space' ? 0.75 : state?.districtClock ? districtPhase(state.districtClock, worldNow) : 0.40);
   const airCamera = airTravel.update(worldNow);
   const missionFrame = expedition.update(expeditionView, me?.id, worldNow, camera);
   document.body.classList.toggle('expedition-in-progress', Boolean(missionFrame));
   const view = missionFrame?.camera ?? airCamera ?? roomTour.view(camera.aspect) ?? (tournament.playing ? arenaCamera : camera);
   const renderWorld = missionFrame?.scene ?? scene;
   document.body.classList.toggle('air-world-camera', !!airCamera);
-  townLife.update(serverNow(), view.position);
+  townLife.update(worldNow, view.position, view);
   city.events.update(worldNow, view.position);
   ui.venues.update(serverNow(), view.position);
-  shuttle.updateVisuals(serverNow(), dt);
+  shuttle.updateVisuals(worldNow, dt, view.position);
   city.update(elapsed, dt, view.position);
   renderer.info.reset();
+  if (renderer.shadowMap.enabled && now - lastShadowFrame >= 1000 / 30) {
+    renderer.shadowMap.needsUpdate = true;
+    lastShadowFrame = now;
+  }
   renderer.autoClear = true;
   const fog = scene.fog;
   if ((airCamera || missionFrame) && renderWorld === scene && fog instanceof THREE.FogExp2) {
@@ -1585,6 +1682,8 @@ if (import.meta.env.DEV)
       predicted: { ...predicted },
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
+      drawingBuffer: [renderer.domElement.width, renderer.domElement.height],
+      graphicsMode: ui.settings.quality,
       locked: locked(),
       menu: ui.menu,
       entities: entityVisuals.size,

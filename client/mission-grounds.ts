@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WORLD_DECKS } from '../shared/sky-district.ts';
 import { THEATER_SITE } from '../shared/theater.ts';
-import { EXPEDITION_HATCH, EXPEDITION_PILOT } from '../shared/expedition.ts';
+import { EXPEDITION_CONSOLE_DESK, EXPEDITION_HATCH, EXPEDITION_PILOT } from '../shared/expedition.ts';
 
 const dark = new THREE.MeshStandardMaterial({ color: '#253632', roughness: 0.75 });
 const stone = new THREE.MeshStandardMaterial({ color: '#687572', roughness: 0.92 });
@@ -179,8 +179,9 @@ export class ExpeditionGrounds {
     box(hall, 8.8, 0.15, 0.31, teal, 0, 3.76, 5.65);
     plaque(hall, 'MISSION CONTROL', 0, 3.22, 5.70, 7.9);
     const pilot = EXPEDITION_PILOT;
-    box(hall, 3.35, 0.86, 0.82, dark, pilot.x, 0.46, pilot.z - 1.07);
-    box(hall, 3.42, 0.13, 0.9, stone, pilot.x, 0.95, pilot.z - 1.07);
+    const desk = EXPEDITION_CONSOLE_DESK;
+    box(hall, 3.35, 0.86, 0.82, dark, desk.x, 0.46, desk.z);
+    box(hall, desk.w, 0.13, desk.d, stone, desk.x, desk.h - 0.065, desk.z);
     for (const x of [-1.13, 0, 1.13]) {
       const console = box(hall, 0.88, 0.39, 0.28, teal, x + pilot.x, 1.24, pilot.z - 1.22);
       console.rotation.x = -0.32;

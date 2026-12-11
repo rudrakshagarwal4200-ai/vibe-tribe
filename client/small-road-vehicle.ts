@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { RoadModel } from './car-model.ts';
 
 type Point = [number, number, number];
 type Parts = THREE.BufferGeometry[];
@@ -47,10 +48,12 @@ function bake(name: string, parts: Parts) {
   return mesh;
 }
 
-export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider = true) {
+type SmallRoadModel = RoadModel & { roll(speed: number, dt: number): void; dispose(): void };
+
+export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider = true): SmallRoadModel {
   const exterior = new THREE.Group();
   exterior.name = scooter ? 'scooter' : 'bicycle';
-  const chassis: Parts = [];
+  const chassis: Parts = [], forkParts: Parts = [];
   const rim = scooter ? 0.13 : 0.285;
   const radius = rim + (scooter ? 0.043 : 0.031);
   const axle = scooter ? 0.54 : 0.57;
@@ -78,11 +81,11 @@ export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider 
     exterior.add(wheel);
   }
 
-  tube(chassis, [0, 0.73, 0.46], [0, gripY, gripZ], scooter ? 0.035 : 0.024, steel);
-  tube(chassis, [-0.29, gripY, gripZ], [0.29, gripY, gripZ], 0.018, steel);
+  tube(forkParts, [0, 0.73, 0.46], [0, gripY, gripZ], scooter ? 0.035 : 0.024, steel);
+  tube(forkParts, [-0.29, gripY, gripZ], [0.29, gripY, gripZ], 0.018, steel);
   for (const side of [-1, 1]) {
-    tube(chassis, [side * 0.19, gripY, gripZ], [side * 0.3, gripY, gripZ], 0.026, rubber);
-    tube(chassis, [side * 0.045, radius, axle], [side * 0.025, 0.75, 0.46], 0.02, color);
+    tube(forkParts, [side * 0.19, gripY, gripZ], [side * 0.3, gripY, gripZ], 0.026, rubber);
+    tube(forkParts, [side * 0.045, radius, axle], [side * 0.025, 0.75, 0.46], 0.02, color);
   }
   if (scooter) {
     box(chassis, [0, 0.18, -0.08], [0.26, 0.075, 0.84], color);
@@ -173,10 +176,11 @@ export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider 
       }
     }
   }
-  box(chassis, [0, gripY - 0.075, gripZ + 0.053], [0.081, 0.063, 0.074], darkSteel);
+  box(forkParts, [0, gripY - 0.075, gripZ + 0.053], [0.081, 0.063, 0.074], darkSteel);
   box(chassis, [0, scooter ? 0.242 : 0.656, scooter ? -0.52 : -0.36], [0.072, 0.04, 0.046], '#e76554');
   const frame = bake('frame', chassis);
-  exterior.add(frame);
+  const forkFinish = bake('fork', forkParts);
+  exterior.add(frame, forkFinish);
   const light = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.047, 0.012), headlight);
   light.position.set(0, gripY - 0.075, gripZ + 0.094);
   light.name = 'headlight';
@@ -205,8 +209,18 @@ export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider 
     }
   }
   pedalPose();
-  if (withRider) exterior.add(light);
-  else {
+  const bank = new THREE.Group(), fork = new THREE.Group();
+  if (withRider) {
+    bank.name = 'rider-and-frame';
+    fork.name = 'steering';
+    fork.position.set(0, radius, axle);
+    for (const item of [wheels[1], forkFinish, light]) {
+      item.position.sub(fork.position);
+      fork.add(item);
+    }
+    bank.add(...exterior.children, fork);
+    exterior.add(bank);
+  } else {
     // The six parked bicycles never animate; all their detail costs one draw call per bicycle.
     const parts = exterior.children.map((child) => {
       const mesh = child as THREE.Mesh;
@@ -217,20 +231,32 @@ export function makeSmallRoadVehicle(scooter: boolean, color: string, withRider 
     exterior.add(bake('parked-frame', parts));
     light.geometry.dispose();
   }
+  function rollDistance(distance: number) {
+    if (!withRider || distance === 0) return;
+    const spin = distance / radius;
+    for (const wheel of wheels) wheel.rotation.x = (wheel.rotation.x + spin) % fullTurn;
+    if (crank) {
+      phase = (phase + spin / 2.65) % fullTurn;
+      pedalPose();
+    }
+  }
   return {
     exterior,
     lights(on: boolean) { light.visible = on; },
-    roll(speed: number, dt: number) {
-      if (!withRider || speed === 0 || dt <= 0) return;
-      const spin = (speed * dt) / radius;
-      for (const wheel of wheels) wheel.rotation.x = (wheel.rotation.x + spin) % fullTurn;
-      if (crank) {
-        phase = (phase + spin / 2.65) % fullTurn;
-        pedalPose();
-      }
+    roll(speed: number, dt: number) { if (dt > 0) rollDistance(speed * dt); },
+    animate(speed, steer, _braking, distance, dt) {
+      if (!withRider || dt <= 0) return;
+      const ease = 1 - Math.exp(-11 * dt);
+      fork.rotation.y += (steer - fork.rotation.y) * ease;
+      const load = speed * speed * Math.tan(fork.rotation.y) / (2 * axle);
+      const tilt = -THREE.MathUtils.clamp(Math.atan2(load, 9.81), -0.38, 0.38);
+      bank.rotation.z += (tilt - bank.rotation.z) * ease;
+      if (speed !== 0) rollDistance(distance);
     },
     dispose() {
-      for (const child of exterior.children) (child as THREE.Mesh).geometry.dispose();
+      exterior.traverse((child) => {
+        if (child instanceof THREE.Mesh) child.geometry.dispose();
+      });
     },
   };
 }

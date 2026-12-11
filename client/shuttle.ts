@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { shuttleModels } from './shuttle-model.ts';
+import { LIFT_ALIGHT_MS, LIFT_SEATS, legProgress, liftSeat, sampleLeg } from '../shared/shuttle-flight.ts';
 import {
   SHUTTLE_STOPS,
   shuttleBoardRange,
-  shuttleHome,
   type ShuttleClientMessage,
   type ShuttlePermit,
   type ShuttleView,
@@ -18,109 +18,57 @@ interface ShuttleOptions {
 }
 
 interface ShuttleVisual {
-  craft: THREE.Group;
-  rotors: THREE.Mesh[];
-  marker: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  rig: ReturnType<ReturnType<typeof shuttleModels>['createCraft']>;
   view: ShuttleView;
+  doors: number;
+  spool: number;
+  angle: number;
 }
 
-function models() {
-  const dark = new THREE.MeshStandardMaterial({ color: '#263039', roughness: 0.61, metalness: 0.33 });
-  const deckPaint = new THREE.MeshStandardMaterial({ color: '#566165', roughness: 0.69, metalness: 0.35 });
-  const canopyPaint = new THREE.MeshStandardMaterial({
-    color: '#bd9259',
-    roughness: 0.75,
-    emissive: '#c57231',
-    emissiveIntensity: 0.28,
-    side: THREE.DoubleSide,
-  });
-  const bladesPaint = new THREE.MeshStandardMaterial({ color: '#414953', roughness: 0.45, metalness: 0.64 });
-  const edge = new THREE.MeshBasicMaterial({ color: '#ffc876' });
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number) =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-  const deck = mergeGeometries([
-    box(3.5, 0.16, 3.46, 0, -0.06, 0),
-    ...[-1, 1].map((side) => box(0.2, 0.2, 3.5, side * 1.65, -0.11, 0)),
-  ]);
-  const canopy = new THREE.BoxGeometry(2.65, 0.075, 2.7);
-  const framing: THREE.BufferGeometry[] = [];
-  const skids: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    for (const z of [-1.5, 1.5]) {
-      framing.push(
-        box(0.076, 2.05, 0.076, side * 1.48, 1.01, z),
-        box(0.94, 0.085, 0.11, side * 1.45, 2.03, z),
-        new THREE.CylinderGeometry(0.18, 0.21, 0.13, 9).translate(side * 1.93, 2.11, z),
-      );
-    }
-    for (const y of [0.41, 0.82, 1.08]) {
-      framing.push(box(0.046, 0.046, 3.02, side * 1.48, y, 0));
-      framing.push(box(1.0, 0.046, 0.046, side * 0.98, y, -1.5));
-    }
-    skids.push(box(0.06, 0.052, 1.9, side * 1.69, 0.07, 0));
-  }
-  framing.push(...[0.41, 0.82, 1.08].map((y) => box(3.02, 0.046, 0.046, 0, y, 1.5)));
-  const frame = mergeGeometries(framing);
-  const strips = mergeGeometries(skids);
-  const blade = mergeGeometries([box(0.99, 0.028, 0.086, 0, 0, 0), box(0.086, 0.028, 0.99, 0, 0, 0)]);
-  const platform = new THREE.CylinderGeometry(2.3, 2.26, 0.11, 32);
-  const padRing = new THREE.RingGeometry(1.73, 1.79, 40).rotateX(-Math.PI / 2);
-  const groundRing = new THREE.RingGeometry(1.88, 1.94, 46).rotateX(-Math.PI / 2);
-  const padStripe = new THREE.BoxGeometry(0.08, 0.021, 0.86);
-  const mesh = (
-    geometry: THREE.BufferGeometry,
-    material: THREE.Material,
-    x: number,
-    y: number,
-    z: number,
-  ) => {
-    const part = new THREE.Mesh(geometry, material);
-    part.position.set(x, y, z);
-    return part;
-  };
-  const createPad = (house: string): THREE.Group | undefined => {
-    const home = shuttleHome(house);
-    if (!home) return;
-    const pad = new THREE.Group();
-    pad.position.copy(home.pad);
-    pad.rotation.y = home.heading;
-    pad.add(mesh(platform, dark, 0, 0, 0), mesh(padRing, edge, 0, 0.064, 0));
-    for (const side of [-1, 1]) pad.add(mesh(padStripe, edge, side * 0.25, 0.068, 0));
-    const cross = mesh(padStripe, edge, 0, 0.068, 0);
-    cross.rotation.y = Math.PI / 2;
-    cross.scale.z = 0.63;
-    pad.add(cross);
-    return pad;
-  };
-  const createCraft = (view: ShuttleView): ShuttleVisual => {
-    const craft = new THREE.Group();
-    craft.position.copy(view);
-    craft.rotation.y = view.heading;
-    craft.add(
-      mesh(deck, deckPaint, 0, 0, 0),
-      mesh(frame, dark, 0, 0, 0),
-      mesh(canopy, canopyPaint, 0, 2.08, 0),
-      mesh(strips, edge, 0, 0, 0),
-    );
-    const rotors: THREE.Mesh[] = [];
-    for (const side of [-1, 1]) {
-      for (const z of [-1.5, 1.5]) {
-        const rotor = mesh(blade, bladesPaint, side * 1.93, 2.19, z);
-        craft.add(rotor);
-        rotors.push(rotor);
-      }
-    }
-    const marker = new THREE.Mesh(groundRing, edge);
-    return { craft, rotors, marker, view };
-  };
-  return { createPad, createCraft };
+const textIfChanged = (node: HTMLElement, value: string) => {
+  if (node.textContent !== value) node.textContent = value;
+};
+function el<K extends keyof HTMLElementTagNameMap>(type: K, className: string, text?: string) {
+  const node = document.createElement(type);
+  node.className = className;
+  if (text) node.textContent = text;
+  return node;
 }
+function cabinMark() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 32 20');
+  svg.setAttribute('aria-hidden', 'true');
+  const mark = document.createElementNS(ns, 'path');
+  mark.setAttribute('d', 'm1 17 7-14h4L5 17zm8 0 7-14h4l-7 14zm8 0 7-14h4l-7 14z');
+  mark.setAttribute('fill', 'currentColor');
+  svg.append(mark);
+  return svg;
+}
+const publicName = (height: number) => (height < 36 ? 'Union District' : 'Showcase Island');
 
 export class Shuttle {
   private scenery = new THREE.Group();
   private pads = new Map<string, THREE.Group>();
   private visuals = new Map<string, ShuttleVisual>();
-  private create = models();
+  private create = shuttleModels();
+  private readonly mark = el('div', 'shuttle-identity');
+  private readonly line = el('span', 'shuttle-code');
+  private readonly heading = el('h2', 'shuttle-heading');
+  private readonly route = el('div', 'shuttle-route');
+  private readonly from = el('span', 'shuttle-from');
+  private readonly to = el('span', 'shuttle-to');
+  private readonly fill = el('span', 'shuttle-fill');
+  private readonly telemetry = el('div', 'shuttle-telemetry');
+  private readonly alt = el('b', 'shuttle-value');
+  private readonly eta = el('b', 'shuttle-value');
+  private readonly key = el('kbd', 'shuttle-key');
+  private readonly actionName = el('span', 'shuttle-action-name');
+  private readonly reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private readonly riderAnchor = { x: 0, y: 0, z: 0 };
+  private readonly flightAnchor = { x: 0, y: 0, z: 0 };
+  private clock = 0;
+  private clockSample = 0;
   private dock = document.createElement('aside');
   private button = document.createElement('button');
   private status = document.createElement('p');
@@ -142,12 +90,30 @@ export class Shuttle {
     this.dock.setAttribute('aria-label', 'Shuttle controls');
     this.button.type = 'button';
     this.button.onclick = () => this.activate();
+    this.key.setAttribute('aria-hidden', 'true');
+    this.button.append(this.actionName, this.key);
+    const brand = el('span', 'shuttle-brand', 'Vibe Transit');
+    this.mark.append(cabinMark(), brand, this.line);
+    const endpoints = el('div', 'shuttle-endpoints');
+    endpoints.append(this.from, this.to);
+    const track = el('div', 'shuttle-track');
+    track.setAttribute('aria-hidden', 'true');
+    track.append(this.fill);
+    this.route.append(track, endpoints);
+    const heightCell = el('span', 'shuttle-reading'),
+      etaCell = el('span', 'shuttle-reading');
+    heightCell.append(el('small', '', 'Altitude'), this.alt);
+    etaCell.append(el('small', '', 'Arrival'), this.eta);
+    this.telemetry.append(heightCell, etaCell);
+    this.telemetry.setAttribute('aria-live', 'off');
     this.status.setAttribute('role', 'status');
-    this.dock.append(this.button, this.status);
+    this.status.className = 'shuttle-status';
+    this.dock.append(this.mark, this.heading, this.route, this.telemetry, this.status, this.button);
 
     this.panel.className = 'shuttle-panel';
     this.panel.hidden = true;
     this.panel.setAttribute('role', 'dialog');
+    this.panel.setAttribute('aria-modal', 'true');
     this.panel.setAttribute('aria-labelledby', 'shuttle-destination');
     const title = document.createElement('h2');
     title.id = 'shuttle-destination';
@@ -190,8 +156,29 @@ export class Shuttle {
       this.setSelector(false);
     };
     const actions = document.createElement('div');
+    actions.className = 'shuttle-panel-actions';
     actions.append(exit, this.fly);
-    this.panel.append(title, this.stops, actions);
+    const panelMark = el('div', 'shuttle-identity');
+    panelMark.append(
+      cabinMark(),
+      el('span', 'shuttle-brand', 'Vibe Transit'),
+      el('span', 'shuttle-code', 'Private charter'),
+    );
+    const description = el('p', 'shuttle-panel-hint', 'Select a landing. The shuttle will take you there.');
+    const label = el('label', 'shuttle-select-label', 'Destination');
+    label.htmlFor = this.stops.id = 'shuttle-route-select';
+    this.panel.append(panelMark, title, description, label, this.stops, actions);
+    this.panel.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab') return;
+      const last = this.fly.disabled ? exit : this.fly;
+      if (event.shiftKey && document.activeElement === this.stops) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        this.stops.focus();
+      }
+    });
     document.body.append(this.dock, this.panel);
   }
 
@@ -233,9 +220,12 @@ export class Shuttle {
       if (visual?.view.house === view.house) visual.view = view;
       else {
         if (visual) this.remove(view.owner, visual);
-        const next = this.create.createCraft(view);
+        const rig = this.create.createCraft();
+        rig.root.position.copy(view);
+        rig.root.rotation.y = view.heading;
+        const next = { rig, view, doors: 0, spool: 0, angle: 0 };
         this.visuals.set(view.owner, next);
-        this.scenery.add(next.craft, next.marker);
+        this.scenery.add(rig.root, rig.marker);
       }
     }
     for (const [id, visual] of this.visuals) if (!seen.has(id)) this.remove(id, visual);
@@ -243,45 +233,154 @@ export class Shuttle {
     else if (this.selectorOpen && this.own?.phase !== 'boarded') this.setSelector(false);
   }
 
+  /** Rendering-only deck position. The caller applies the normal eye height once. */
+  riderPosition(player: Pick<Player, 'id' | 'x' | 'y' | 'z'>, now: number): Vec3 | undefined {
+    const publicSeat = this.showcase?.riders?.indexOf(player.id) ?? -1;
+    const view = publicSeat >= 0 ? this.showcase : this.visuals.get(player.id)?.view;
+    if (!view || (publicSeat < 0 && view.phase !== 'flying' && view.phase !== 'boarded')) return;
+    const leg = view.leg;
+    if (!leg) return player;
+    now = this.presentationTime(now);
+    const at = sampleLeg(leg, now, this.flightAnchor);
+    if (publicSeat >= 0 && now >= leg.start + leg.duration && view.seats) {
+      return liftSeat(
+        at,
+        view.seats[publicSeat],
+        (now - leg.start - leg.duration) / LIFT_ALIGHT_MS,
+        this.riderAnchor,
+      );
+    }
+    this.riderAnchor.x = player.x + at.x - view.x;
+    this.riderAnchor.y = player.y + at.y - view.y;
+    this.riderAnchor.z = player.z + at.z - view.z;
+    return this.riderAnchor;
+  }
+
   updateHud(player?: Vec3, visible = true): void {
     this.position = player;
     const stop = player && showcaseStop(player);
-    if (this.showcase && (this.onShowcase || stop !== undefined)) {
-      this.dock.hidden = !visible;
-      const ready = this.showcase.phase === 'ready' || this.showcase.phase === 'boarded';
-      const here = stop !== undefined && Math.abs(SHOWCASE_STOPS[stop].y - this.showcase.y) < 0.2;
-      const title = this.onShowcase ? 'Showcase shuttle' :
-        ready && here ? 'Board showcase shuttle' : 'Call showcase shuttle';
-      const detail = this.onShowcase ? 'Travel between the island and mainland' :
-        ready && here ? `E · To ${SHOWCASE_STOPS[stop === 0 ? 1 : 0].name}` :
-        ready ? 'E · Bring the shuttle here' : 'Shuttle in transit';
-      if (this.button.textContent !== title) this.button.textContent = title;
-      if (this.status.textContent !== detail) this.status.textContent = detail;
-      this.button.disabled = this.onShowcase || !ready || (!here && this.showcase.phase === 'boarded');
-      return;
+    const pub = !!this.showcase && (this.onShowcase || stop !== undefined);
+    const view = pub ? this.showcase : this.own;
+    this.dock.hidden = !visible || !player || !view;
+    if (this.dock.hidden || !view || !player) return;
+    const now = this.clock || Date.now(),
+      leg = view.leg;
+    const height = leg ? sampleLeg(leg, now, this.flightAnchor).y : view.y;
+    const altitude = Math.max(0, Math.round(height));
+    const ready = view.phase === 'ready' || view.phase === 'boarded';
+    const progress =
+      leg && view.departedAt !== undefined && view.arrivesAt !== undefined
+        ? pub
+          ? legProgress(leg, now)
+          : Math.max(0, Math.min(1, (now - view.departedAt) / Math.max(1, view.arrivesAt - view.departedAt)))
+        : 0;
+    const seconds =
+      view.arrivesAt === undefined ? null : Math.max(0, Math.ceil((view.arrivesAt - now) / 1000));
+    const booking = leg && now < leg.start;
+    const alighting = !!leg && seconds === 0 && pub && this.onShowcase;
+    let heading: string,
+      detail: string,
+      action = '',
+      key = '';
+    let origin: string, destination: string;
+    if (pub) {
+      const departing = leg?.from.y ?? view.y;
+      origin = publicName(departing);
+      destination = publicName(leg?.to.y ?? (departing < 36 ? 72 : 0));
+      const here = stop !== undefined && Math.abs(SHOWCASE_STOPS[stop].y - view.y) < 0.2;
+      const aboard = view.riders?.length ?? 0;
+      if (this.onShowcase) {
+        heading = alighting
+          ? 'Arrived at ' + destination
+          : booking
+            ? 'Preparing to depart'
+            : leg && now >= leg.start + leg.duration - leg.ramp
+              ? 'Final approach'
+              : leg && leg.to.y < leg.from.y
+                ? 'Descending'
+                : 'Ascending';
+        detail = alighting
+          ? 'Doors open · leaving the cabin'
+          : booking
+            ? 'Doors closing shortly'
+            : 'Next stop: ' + destination;
+      } else if (ready && here && aboard < LIFT_SEATS && (!leg || now < leg.start)) {
+        heading = 'Showcase shuttle';
+        detail = LIFT_SEATS - aboard + ' places available';
+        action = 'Board showcase shuttle';
+        key = 'E';
+      } else if (view.phase === 'ready') {
+        heading = 'Shuttle at ' + publicName(view.y);
+        detail = 'Request pickup at this landing.';
+        action = 'Call showcase shuttle';
+        key = 'E';
+      } else {
+        heading = aboard >= LIFT_SEATS ? 'Cabin full' : 'Shuttle in transit';
+        detail = aboard >= LIFT_SEATS ? 'Please wait for the next trip.' : 'Next stop: ' + destination;
+      }
+    } else {
+      const target = SHUTTLE_STOPS.find((s) => s.id === view.destination);
+      origin = view.phase === 'returning' ? 'Last landing' : view.phase === 'calling' ? 'Home pad' : 'Pickup';
+      destination = view.phase === 'returning' ? 'Home pad' : (target?.name ?? 'Pickup point');
+      const nearby = view.phase === 'ready' && shuttleBoardRange(player, view);
+      switch (view.phase) {
+        case 'parked':
+          heading = 'Private shuttle';
+          detail = 'On standby at your home pad.';
+          action = 'Call shuttle';
+          key = 'J';
+          break;
+        case 'calling':
+          heading = 'Shuttle approaching';
+          detail = 'Stay near the pickup point.';
+          break;
+        case 'ready':
+          heading = 'Shuttle ready';
+          detail = nearby
+            ? 'Cabin ready for boarding.'
+            : 'Walk to the shuttle · ' + Math.ceil(Math.hypot(view.x - player.x, view.z - player.z)) + ' m';
+          if (nearby) {
+            action = 'Board shuttle';
+            key = 'E';
+          }
+          break;
+        case 'boarded':
+          heading = 'Choose a destination';
+          detail = 'Your charter is ready.';
+          action = 'Choose destination';
+          key = 'J';
+          break;
+        case 'flying':
+          heading = leg && leg.to.y < leg.from.y ? 'Landing approach' : 'In flight';
+          detail = 'Next stop: ' + (target?.name ?? 'Selected landing');
+          break;
+        default:
+          heading = 'Returning home';
+          detail = 'The shuttle is returning to its pad.';
+          action = 'Call shuttle';
+          key = 'J';
+      }
     }
-    this.dock.hidden = !this.own || !player || !visible;
-    if (!this.own || !player) return;
-    const { phase, destination } = this.own;
-    const nearby = phase === 'ready' && shuttleBoardRange(player, this.own);
-    const target = destination && SHUTTLE_STOPS.find((stop) => stop.id === destination);
-    const messages = {
-      parked: ['Call shuttle', 'J to call'],
-      calling: ['Shuttle approaching', 'Stay near the pickup point'],
-      ready: [
-        nearby ? 'Board shuttle' : 'Shuttle ready',
-        nearby
-          ? 'E to board'
-          : `Walk to the shuttle · ${Math.ceil(Math.hypot(this.own.x - player.x, this.own.z - player.z))} m`,
-      ],
-      boarded: ['Choose destination', ''],
-      flying: ['In flight', target ? target.name : ''],
-      returning: ['Call shuttle', 'Shuttle returning to its pad'],
-    };
-    const [title, detail] = messages[phase];
-    if (this.button.textContent !== title) this.button.textContent = title;
-    if (this.status.textContent !== detail) this.status.textContent = detail;
-    this.button.disabled = phase === 'calling' || phase === 'flying' || (phase === 'ready' && !nearby);
+    this.route.hidden = !pub && !leg;
+    this.telemetry.hidden = !leg || (!pub && view.phase === 'parked');
+    textIfChanged(this.line, pub ? 'Lift 01' : 'Charter');
+    textIfChanged(this.heading, heading);
+    textIfChanged(this.from, origin);
+    textIfChanged(this.to, destination);
+    const scale = 'scaleX(' + progress.toFixed(3) + ')';
+    if (this.fill.style.transform !== scale) this.fill.style.transform = scale;
+    textIfChanged(this.alt, altitude + ' m');
+    textIfChanged(this.eta, seconds === null ? '—' : seconds === 0 ? 'Docked' : seconds + ' s');
+    textIfChanged(this.status, detail);
+    this.button.hidden = !action;
+    this.button.disabled = !action;
+    if (action) {
+      textIfChanged(this.actionName, action);
+      if (this.key.textContent !== key) {
+        this.key.textContent = key;
+        this.button.setAttribute('aria-keyshortcuts', key);
+      }
+    }
   }
 
   activate(): boolean {
@@ -305,7 +404,9 @@ export class Shuttle {
 
   private useShowcase(): boolean {
     if (!this.showcase || !this.position || showcaseStop(this.position) === undefined) return false;
-    if (!this.onShowcase) this.options.send({ type: 'shuttle', action: 'showcase' });
+    if (!this.onShowcase && (this.showcase.phase === 'ready' || this.showcase.phase === 'boarded')) {
+      this.options.send({ type: 'shuttle', action: 'showcase' });
+    }
     return true;
   }
 
@@ -313,20 +414,75 @@ export class Shuttle {
     this.setSelector(false);
   }
 
-  updateVisuals(now: number, dt: number): void {
-    const weight = 1 - Math.exp(-25 * dt);
-    for (const { view, craft, rotors, marker } of this.visuals.values()) {
-      const hover = view.phase === 'parked' ? Math.sin(now / 820) * 0.14 : 0;
-      craft.position.x = THREE.MathUtils.lerp(craft.position.x, view.x, weight);
-      craft.position.y = THREE.MathUtils.lerp(craft.position.y, view.y + hover, weight);
-      craft.position.z = THREE.MathUtils.lerp(craft.position.z, view.z, weight);
-      const turn = view.heading - craft.rotation.y;
-      craft.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * weight;
-      rotors.forEach((rotor, index) => {
-        rotor.rotation.y = (now / 41) * (index % 2 ? -1 : 1) + index * 0.56;
-      });
-      marker.visible = view.phase === 'ready' || view.phase === 'boarded';
-      if (marker.visible) marker.position.set(view.x, view.y + 0.054, view.z);
+  /** Slew through packet jitter; resynchronize immediately on resume or a new server clock. */
+  private presentationTime(serverTime: number) {
+    const sample = performance.now(),
+      elapsed = sample - this.clockSample;
+    const expected = this.clock + elapsed,
+      delta = serverTime - expected;
+    this.clock =
+      !this.clockSample || elapsed > 500 || Math.abs(delta) > 1200
+        ? serverTime
+        : expected + Math.max(-elapsed * 0.18, Math.min(elapsed * 0.18, delta));
+    this.clockSample = sample;
+    return this.clock;
+  }
+
+  updateVisuals(now: number, dt: number, eye?: Readonly<Vec3>): void {
+    now = this.presentationTime(now);
+    const reduced = this.reduced.matches;
+    for (const visual of this.visuals.values()) {
+      const { view, rig } = visual,
+        leg = view.leg;
+      const settled = view.phase === 'parked';
+      const open =
+        ((view.phase === 'ready' || view.phase === 'boarded') && (!leg || now < leg.start - 300)) ||
+        (!!leg && now >= leg.start + leg.duration);
+      if (leg) sampleLeg(leg, now, rig.root.position);
+      else rig.root.position.copy(view);
+      // Only unoccupied craft hover at rest.
+      rig.root.position.y += settled && !reduced ? Math.sin(now * 0.00165) * 0.042 : 0;
+      const turn = view.heading - rig.root.rotation.y;
+      rig.root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-12 * dt));
+      const observer = eye ?? this.position;
+      if (observer) {
+        const distance = rig.root.position.distanceToSquared(observer);
+        const cutoff = rig.distant.visible ? 95 : 112;
+        rig.distant.visible = distance > cutoff * cutoff;
+        rig.body.visible = !rig.distant.visible;
+      }
+      if (rig.distant.visible) {
+        rig.marker.visible = false;
+        continue;
+      }
+      let pitch = 0;
+      if (!reduced && leg && (leg.from.x !== leg.to.x || leg.from.z !== leg.to.z)) {
+        const elapsed = now - leg.start,
+          remain = leg.duration - elapsed;
+        if (elapsed > 0 && remain > 0)
+          pitch =
+            elapsed < leg.ramp
+              ? 0.038 * Math.sin((Math.PI * elapsed) / leg.ramp)
+              : remain < leg.ramp
+                ? -0.038 * Math.sin((Math.PI * remain) / leg.ramp)
+                : 0;
+      }
+      rig.body.rotation.x = pitch;
+      const spool = settled ? 0.21 : leg && !open ? 1 : 0.35;
+      visual.spool += (spool - visual.spool) * (1 - Math.exp(-3 * dt));
+      visual.angle = (visual.angle + dt * (reduced ? 2 : 18) * visual.spool) % (Math.PI * 2);
+      rig.driveFans(visual.angle);
+      visual.doors += ((open ? 1 : 0) - visual.doors) * (reduced ? 1 : 1 - Math.exp(-8 * dt));
+      rig.ramp.position.z = 0.88 * visual.doors;
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? -1 : 1,
+          t = visual.doors;
+        rig.doors[i].position.set(side * 0.7 * t, 0, -0.32 * t);
+        rig.doors[i].rotation.y = side * 0.12 * t;
+      }
+      rig.marker.visible =
+        (view.phase === 'ready' || view.phase === 'boarded') && view.house !== SHOWCASE_SHUTTLE;
+      if (rig.marker.visible) rig.marker.position.set(view.x, view.y + 0.056, view.z);
     }
   }
 
@@ -343,11 +499,16 @@ export class Shuttle {
     if (open === this.selectorOpen) return;
     this.panel.hidden = !open;
     this.options.onSelector(open);
-    if (open) this.stops.focus({ preventScroll: true });
+    if (open) {
+      this.stops.value = '';
+      this.fly.disabled = true;
+      this.stops.focus({ preventScroll: true });
+    } else if (!this.dock.hidden && !this.button.hidden) this.button.focus({ preventScroll: true });
   }
 
   private remove(owner: string, visual: ShuttleVisual): void {
-    this.scenery.remove(visual.craft, visual.marker);
+    this.scenery.remove(visual.rig.root, visual.rig.marker);
+    visual.rig.dispose();
     this.visuals.delete(owner);
   }
 }

@@ -1,4 +1,4 @@
-type SavedKey = 'account' | 'account-token' | 'token' | 'name' | 'settings' | 'voice-mutes';
+type SavedKey = 'account' | 'account-token' | 'token' | 'name' | 'settings' | 'voice-mutes' | 'camera-view';
 
 export const browserStorage = {
   get(key: SavedKey): string | null {

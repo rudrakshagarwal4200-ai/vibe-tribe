@@ -9,11 +9,13 @@ import {
   onHouseRing,
   toWorld,
 } from './map.ts';
-import { TRIBE_MOVEMENT } from './movement.ts';
 import { WORLD_DECKS, worldDeckContains } from './sky-district.ts';
 import type { Box, Vec3 } from './types.ts';
+import type { ShuttleLeg } from './shuttle-flight.ts';
 
-export const SHUTTLE_SPEED = TRIBE_MOVEMENT.walk * 1.1;
+// Charter cruise is 61 km/h; vertical approaches use a separate lower limit.
+export const SHUTTLE_SPEED = 17;
+export const SHUTTLE_CLIMB_SPEED = 8.2;
 export const SHUTTLE_BOARD_RADIUS = 1.65;
 export const SHUTTLE_ALTITUDE = Math.max(
   36,
@@ -34,6 +36,11 @@ export interface ShuttleView extends ShuttlePermit, Vec3 {
   heading: number;
   destination: string | null;
   riders?: string[];
+  /** Assigned standing place for each public rider, in riders order. */
+  seats?: number[];
+  leg?: ShuttleLeg;
+  departedAt?: number;
+  arrivesAt?: number;
 }
 export interface ShuttleStop {
   id: string;

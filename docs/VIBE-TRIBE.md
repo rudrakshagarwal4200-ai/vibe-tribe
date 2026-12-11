@@ -2,9 +2,11 @@
 
 The live M atlas and circular minimap use the current district's building footprints and heights. The map opens fitted to the viewport, offers zoom and pan, and highlights selected places in the directory. Player location comes from the predicted multiplayer position. There is no map teleportation. The graphite palette and orange direction marker follow the supplied navigation reference.
 
-## Existing district survey
+## District layout
 
-The playable district measures 240 × 240 metres and contains 17 building shells. The shortest gap between footprints is 4.5 m between Union Café and Marlow Arms. From the central spawn, exterior approach points range from 19.1 m at Union Café to 107.6 m at Union Foundry in straight-line distance. Actual paths are longer. The map work preserves the existing architecture and roads. The planned 24-office transformation requires additional building shells or a later layout revision.
+Union District sits on a circular deck 270 m across. Four bridges connect it to Airport Island, Quest Island, Tournament Island and Southwatch Bazaar. The Brand Showcase is a separate deck 72 m above the district, reached by shuttle. There are 12 claimable mainland houses, five mainland civic frontages and ten project pavilions on the upper deck. The entrance on a project pavilion does not count as a claimable house.
+
+The original survey covered the 240 × 240 m city before the islands were added. Its 17 building shells and 4.5 m minimum footprint gap describe that starting layout. See the [district walkthrough](DISTRICT-WALKTHROUGH-QA.md) for the routes exercised on the current streets.
 
 ## Phase II
 
@@ -17,7 +19,7 @@ The playable district measures 240 × 240 metres and contains 17 building shells
 ## Local play
 
 - **Resident handbook.** The illustrated book appears when a resident first joins on a browser. Click the cover and turn the pages. Choose **Enter district** when done or **Skip tutorial** to go straight into the game. Reopen it from **Controls → Open resident handbook**.
-- [Hackathon walkthrough](JUDGING.md) covers the online build, admin access, expeditions and the Room Studio demo.
+- [Hackathon walkthrough](JUDGING.md) covers local play, admin access, expeditions and the Room Studio demo.
 
 - **Drone view** opens from the gameplay shortcuts, the district map, or **K**. The angled camera frames all the islands. Drag or use the arrow keys to orbit. Select **Return to district** or press **K** or **Esc** to exit.
 - **Sign in** with your username and password when opening a new tab. Usernames can be 3–40 characters and support letters, numbers, spaces, dots, underscores, and hyphens.
@@ -36,15 +38,15 @@ The playable district measures 240 × 240 metres and contains 17 building shells
 
 ## Connect an AI to Room Studio
 
-In the [current build](../README.md#run-locally), step onto a numbered house’s entrance ring and choose **Occupy house**. Choose **Enter house** and walk forward to see the furnishings, or choose **Configure room** to change them. You can reopen the entrance panel with **C** on the ring. The room mainframe and **Room Studio** in the district menu also open the editor. District admins can choose any of the ten project houses under **Room workspace**.
+[Start the game locally](../README.md#run-locally), step onto a numbered house’s entrance ring, and choose **Occupy house**. Choose **Enter house** and walk forward to see the furnishings, or choose **Configure room** to change them. Press **C** on the ring to reopen the entrance panel. Inside, face the mainframe and press **E** for the same editor; you can also choose **Room Studio** from the district menu. District admins can select any of the ten project houses under **Room workspace**.
 
-[See House 02 from the doorway and the owner's saved sofa in Room Studio.](media/house-02-walkthrough.jpg)
+[See House 02 from the doorway and the owner’s saved sofa in Room Studio.](media/house-02-walkthrough.jpg)
 
 ### Design in the game
 
 1. Open **AI chat**, choose OpenAI or Gemini, and paste your provider’s API key. Use the provider link if you need to create a key, then select **Open AI chat**. The provider list also includes MCP when the district configures servers through `STUDIO_MCP_ENDPOINTS`. Room Studio keeps the credential in memory for your sign-in and clears it when you select **Disconnect AI** or sign out.
 2. Describe a design, then ask for follow-up changes in the same chat. The AI receives the room’s latest saved design, the furniture catalog, four placement spots and the actual room dimensions. For hands-on decorating, use **Decorate your room**: choose a spot, a furnishing and a finish, then **Save furniture to my house**. The catalog includes sofas, beds, dining sets and desks. **Advanced: custom 3D layout** supports up to 32 additional blocks for architecture.
-3. Select **View draft in house** and walk into the designed room to inspect the private 3D preview. The Studio closes so you can explore. Visitors and collisions use the approved design. Select **Show published room** to leave the preview.
+3. Select **View draft in house** for a private 3D tour. Drag to look around, use **Next view** to inspect the furnishings, and select **Back to Room Studio** to keep editing. You can also walk into your own house from the street to see the draft. Visitors and collisions use the approved design. Select **Show published room** to compare with it.
 4. To attach a project to your room, add its full HTTPS address under **Room profile & project → Project website**, save the draft, and select **Submit for review**. Agents can supply the same optional field as `projectUrl`. The approved public room profile shows a **Visit project** link.
 
 ### Connect an external agent
@@ -61,3 +63,9 @@ You can connect from another device over HTTPS. A mobile MCP client needs Stream
 ### Review and publish
 
 AI chat, MCP and REST saves, and PNG uploads automatically queue a private revision. Select **Submit for review** after editing manually. The admin gets an in-game notice and can accept the submitted revision or return it with a note under **Admin panel → Room reviews**. The last approved room remains public until a new revision is approved. Showcase project houses start with a curated public interior.
+
+## Outdoor advertising
+
+Choose **Billboards** in the HUD to see seven permanent placements around the coast, including the upper Showcase terrace. Each has a placement code, dimensions, availability, and a link to its position on the district map. Available boards rotate fictional house ads.
+
+A district admin can publish, renew, or end a sponsor campaign from **Billboards**. Pick a placement, enter the approved company name and copy, choose a theme, and set the number of days. Residents see sponsored copy on both sides of the sign. At expiration the board returns to house ads. Arrange sponsorship and payment with the district operator outside the game.

@@ -15,6 +15,7 @@ import type { ShuttleClientMessage, ShuttlePermit, ShuttleView } from './shuttle
 import type { ExpeditionClientMessage, ExpeditionView } from './expedition.ts';
 import type { TheaterClientMessage, TheaterServerMessage } from './theater.ts';
 import type { RoadVehicle } from './road-vehicle.ts';
+import type { BillboardCampaign } from './billboards.ts';
 import type { DistrictClock } from './district-clock.ts';
 import type { Delta } from './replication.ts';
 import type { IslandClientMessage, IslandServerMessage } from './island-venues.ts';
@@ -198,6 +199,7 @@ export interface HouseRequestView {
 }
 
 export type GameEvent =
+  | { type: 'billboard-state'; campaigns: BillboardCampaign[] }
   | IslandServerMessage
   | TournamentView
   | TheaterServerMessage

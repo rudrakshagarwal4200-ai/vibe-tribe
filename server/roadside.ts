@@ -1,5 +1,5 @@
 import { insideBuilding } from '../shared/map.ts';
-import { roadVehicleKind, vehicleFits } from '../shared/road-vehicle.ts';
+import { roadVehicleKind, roadVehicleSpec, vehicleFits } from '../shared/road-vehicle.ts';
 import { FULL_TANK, GAS_STATIONS, gasStationAt } from '../shared/roadside.ts';
 import type { Box, Player, Vec3 } from '../shared/types.ts';
 
@@ -117,14 +117,23 @@ export class RoadsideService {
   }
 
   private gasBay(player: Player, boxes: readonly Box[]): Vec3 | undefined {
+    const nearby = [...this.residents.values()].filter((p) => p.id !== player.id && Math.abs(p.y) < 2);
+    const towed = roadVehicleSpec('car'); // A towed car always parks facing +Z.
     const stations = [...GAS_STATIONS].sort((a, b) =>
       Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z));
     for (const station of stations) {
       for (const offset of [0, -2.8, 2.8]) {
         const position = { x: station.x, y: 0, z: station.z + offset };
         if (insideBuilding(position) || !vehicleFits(position.x, position.z, 0, boxes)) continue;
-        if ([...this.residents.values()].some((p) =>
-          p.id !== player.id && Math.abs(p.y) < 2 && Math.hypot(p.x - position.x, p.z - position.z) < 3.1)) continue;
+        if (nearby.some((p) => {
+          const dx = Math.abs(p.x - position.x), dz = Math.abs(p.z - position.z);
+          if (dx * dx + dz * dz < 3.1 ** 2) return true;
+          if (!p.vehicle) return false;
+          const { axle, radius } = roadVehicleSpec(roadVehicleKind(p.vehicle.car, p.vehicle.kind));
+          // Enclose both vehicles' axle collision boxes in the drop-off plane.
+          return dx < towed.radius + radius + Math.abs(Math.sin(p.vehicle.heading)) * axle &&
+            dz < towed.axle + towed.radius + radius + Math.abs(Math.cos(p.vehicle.heading)) * axle;
+        })) continue;
         return position;
       }
     }

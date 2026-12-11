@@ -3,6 +3,7 @@ import type { Block, Vec3 } from './types.ts';
 export const SHOWCASE_ISLAND = { name: 'Brand Showcase Island', radius: 52, y: 72 } as const;
 export const SHOWCASE_SHUTTLE = 'showcase-shuttle';
 export const SHOWCASE_PAD = { x: 10, z: 58, width: 10, depth: 17 } as const;
+export const SHOWCASE_SHAFT = { width: 5.6, depth: 5.1 } as const;
 export const SHOWCASE_STOPS = [
   { x: SHOWCASE_PAD.x, y: 0, z: SHOWCASE_PAD.z, name: 'Union District' },
   { x: SHOWCASE_PAD.x, y: SHOWCASE_ISLAND.y, z: SHOWCASE_PAD.z, name: SHOWCASE_ISLAND.name },
@@ -154,17 +155,28 @@ export const SHOWCASE = {
 export const showcaseRoom = (id: string) => BRAND_ROOMS.find((room) => room.id === id);
 
 export function onShowcase(x: number, y: number, z: number, margin = 0): boolean {
+  const dx = Math.abs(x - SHOWCASE_PAD.x);
+  const dz = Math.abs(z - SHOWCASE_PAD.z);
   return (
     y >= SHOWCASE_ISLAND.y - 0.3 &&
     (x * x + z * z <= (SHOWCASE_ISLAND.radius - margin - 0.25) ** 2 ||
-      (Math.abs(x - SHOWCASE_PAD.x) <= SHOWCASE_PAD.width / 2 - margin &&
-        Math.abs(z - SHOWCASE_PAD.z) <= SHOWCASE_PAD.depth / 2 - margin))
+      (dx <= SHOWCASE_PAD.width / 2 - margin && dz <= SHOWCASE_PAD.depth / 2 - margin &&
+        (dx >= SHOWCASE_SHAFT.width / 2 + margin || dz >= SHOWCASE_SHAFT.depth / 2 + margin)))
+  );
+}
+
+/** The upper map also covers riders in the lift when it reaches the open shaft. */
+export function onShowcaseLevel(x: number, y: number, z: number): boolean {
+  return onShowcase(x, y, z) || (
+    y >= SHOWCASE_ISLAND.y - 0.3 &&
+    Math.abs(x - SHOWCASE_PAD.x) < SHOWCASE_SHAFT.width / 2 &&
+    Math.abs(z - SHOWCASE_PAD.z) < SHOWCASE_SHAFT.depth / 2
   );
 }
 
 export function showcaseStop(position: Vec3): 0 | 1 | undefined {
   const { x, z } = SHOWCASE_PAD;
-  if (Math.hypot(position.x - x, position.z - z) > 3.7) return;
+  if (Math.hypot(position.x - x, position.z - z) > 4.8) return;
   if (Math.abs(position.y - SHOWCASE_STOPS[0].y) < 0.35) return 0;
   if (Math.abs(position.y - SHOWCASE_STOPS[1].y) < 0.35) return 1;
 }
@@ -184,12 +196,14 @@ export const SHOWCASE_FLOORS: Block[] = Array.from({ length: strips }, (_, index
     material: 'collision',
   };
 });
-SHOWCASE_FLOORS.push({
-  x: SHOWCASE_PAD.x,
-  y: y - 0.3,
-  z: SHOWCASE_PAD.z,
-  w: SHOWCASE_PAD.width,
-  h: 0.6,
-  d: SHOWCASE_PAD.depth,
-  material: 'collision',
-});
+// The upper deck is a collar. Riders leave on the apron facing the island;
+// the center must stay open all the way up for a vertical arrival.
+const { x: padX, z: padZ, width: pw, depth: pd } = SHOWCASE_PAD;
+const { width: sw, depth: sd } = SHOWCASE_SHAFT;
+const padFloor = (x: number, z: number, w: number, d: number): Block =>
+  ({ x, y: y - 0.3, z, w, h: 0.6, d, material: 'collision' });
+export const SHOWCASE_PAD_FLOORS = [
+  ...[-1, 1].map((side) => padFloor(padX, padZ + side * (pd + sd) / 4, pw, (pd - sd) / 2)),
+  ...[-1, 1].map((side) => padFloor(padX + side * (pw + sw) / 4, padZ, (pw - sw) / 2, sd)),
+];
+SHOWCASE_FLOORS.push(...SHOWCASE_PAD_FLOORS);

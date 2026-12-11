@@ -9,7 +9,7 @@ import {
   phoneVoiceTag,
   tagPhoneVoiceFrame,
 } from '../shared/vibe-phone.ts';
-import type { PhoneServerMessage } from '../shared/vibe-phone.ts';
+import type { PhoneServerMessage, PhoneTextMessage } from '../shared/vibe-phone.ts';
 import {
   decodeVoiceFrame,
   encodeVoiceFrame,
@@ -78,6 +78,47 @@ test('phone numbers are unique among live residents and only the intended recipi
   phone.handle(b, { type: 'phone-answer', callId: expiredCall!.id });
   assert.equal(phone.voiceRoute(a), undefined);
   assert.match(messages.get(a)?.message ?? '', /No answer/);
+});
+
+test('two residents can exchange texts, and get useful answers for wrong or disconnected numbers', () => {
+  let now = 10_000;
+  const game = new Game({ vibeTribe: true, now: () => now });
+  const alice = game.join('Alice').player;
+  const bailey = game.join('Bailey').player;
+  const first = game.phone.connect(alice.id);
+  const second = game.phone.connect(bailey.id);
+  const unused = ['5550000', '5550001', '5550002'].find((n) => n !== first && n !== second)!;
+  const messages: { to: string | undefined; event: PhoneServerMessage | PhoneTextMessage }[] = [];
+  game.onEvent = (event, to) => {
+    if (event.type === 'phone-text' || event.type === 'phone-text-error' || event.type === 'phone-state')
+      messages.push({ to, event });
+  };
+  const rejected = (number: string) => {
+    now += 2100;
+    game.handle(alice.id, { type: 'phone-dial', number });
+    game.handle(alice.id, { type: 'phone-text', number, text: 'Are you there?' });
+    assert.deepEqual(messages.splice(0), [
+      { to: alice.id, event: { type: 'phone-state', call: null, message: 'That number is unavailable.' } },
+      { to: alice.id, event: { type: 'phone-text-error', message: 'This resident is unavailable.' } },
+    ]);
+  };
+  rejected(unused);
+  now += 2100;
+  for (const [sender, peer, from, to, text] of [
+    [alice, bailey, first, second, 'Meet at the bridge?'],
+    [bailey, alice, second, first, 'On my way!'],
+  ] as const) {
+    game.handle(sender.id, { type: 'phone-text', number: to, text, peerId: peer.id });
+    const receipts = messages.splice(0);
+    const event = receipts[0]?.event;
+    assert.ok(event?.type === 'phone-text' && event.id);
+    assert.deepEqual(receipts, [
+      { to: sender.id, event: { type: 'phone-text', id: event.id, direction: 'sent', peerId: peer.id, peerName: peer.name, peerNumber: to, text } },
+      { to: peer.id, event: { type: 'phone-text', id: event.id, direction: 'received', peerId: sender.id, peerName: sender.name, peerNumber: from, text } },
+    ]);
+  }
+  game.disconnect(bailey.id);
+  rejected(second);
 });
 
 class AudioSocket implements VoiceSocket {

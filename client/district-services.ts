@@ -96,7 +96,19 @@ export class DistrictServices {
     const bank = this.root.querySelector<HTMLElement>('[data-economy-bank]');
     const view = this.view;
     if (market) market.innerHTML = view ? this.store(view) : '<p>Loading district stock…</p>';
-    if (bank) bank.innerHTML = view ? this.bank(view) : '<p>Loading your account…</p>';
+    if (bank) {
+      // Stock broadcasts and incoming payments should not interrupt a transfer in progress.
+      const key = view ? JSON.stringify([view.revision, view.registered, view.loan, view.starterGrant]) : 'loading';
+      if (bank.dataset.renderKey !== key) {
+        bank.innerHTML = view ? this.bank(view) : '<p>Loading your account…</p>';
+        bank.dataset.renderKey = key;
+      }
+      const balance = bank.querySelector('[data-bank-balance]');
+      if (view && balance) {
+        const displayed = districtDollars(view.balance);
+        if (balance.textContent !== displayed) balance.textContent = displayed;
+      }
+    }
     this.renderPermit();
     this.feedback();
   }
@@ -116,7 +128,7 @@ export class DistrictServices {
   private bank(view: EconomyView): string {
     const max = view.loan ? Math.min(view.loan.remaining, ECONOMY_TRANSFER_LIMIT) : ECONOMY_LOAN_LIMIT;
     const transfer = (action: 'gift' | 'admin-gift', name: string) => `<form data-economy-form="${action}" class="studio-actions"><label>Resident username<input name="recipient" required maxlength="80"></label><label>Amount ($)<input type="number" name="amount" min="1" max="${ECONOMY_TRANSFER_LIMIT}" step="1" required></label><button>${name}</button></form>`;
-    return `<section class="economy-hero"><div><h2>District bank</h2><p>Loans and transfers in district dollars.</p></div><div><span>Wallet</span><strong>${districtDollars(view.balance)}</strong></div></section>
+    return `<section class="economy-hero"><div><h2>District bank</h2><p>Loans and transfers in district dollars.</p></div><div><span>Wallet</span><strong data-bank-balance>${districtDollars(view.balance)}</strong></div></section>
       <p data-economy-status role="status"></p><section class="studio-box"><h3>Loan desk</h3><p>${view.loan ? `${districtDollars(view.loan.remaining)} remaining on your ${districtDollars(view.loan.principal)} loan.` : `Borrow up to ${districtDollars(ECONOMY_LOAN_LIMIT)} with a one-time 10% fee.`}</p>
       ${view.registered ? `<form data-economy-form="${view.loan ? 'repay' : 'loan'}" class="studio-actions"><label>Amount ($)<input type="number" name="amount" min="1" max="${max}" step="1" required></label><button>${view.loan ? 'Repay loan' : 'Take out loan'}</button></form>` : '<p>Sign in with a permanent account to take out a loan.</p>'}</section>
       <section class="studio-box"><h3>Send a gift</h3>${transfer('gift', 'Send dollars')}</section>

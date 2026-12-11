@@ -1,3 +1,4 @@
+import { billboardSite, makeBillboardCampaign, restoreBillboards, type BillboardCampaign } from '../shared/billboards.ts';
 import { PhoneDirectory } from './vibe-phone.ts';
 import { ShuttleFleet } from './shuttle.ts';
 import { Expedition } from './expedition.ts';
@@ -112,6 +113,7 @@ export type SavedCharacter = Omit<
 export interface SavedWorld {
   contracts?: ContractState;
   districtClock?: DistrictClock;
+  billboards?: BillboardCampaign[];
   studio?: StudioSave;
   economy?: EconomySave;
   version: 1;
@@ -175,6 +177,7 @@ export class Game {
   bodies = new Map<string, CANNON.Body>();
   doorBodies = new Map<string, CANNON.Body>();
   doors: Door[] = structuredClone(INITIAL_DOORS);
+  private billboards: BillboardCampaign[];
   private readonly baseBlocks: Box[];
   private worldBlocks: Box[];
   private readonly activeDoors: Door[];
@@ -224,6 +227,7 @@ export class Game {
     this.activeDoors = this.options.vibeTribe ? this.doors.filter(isVibeDoor) : this.doors;
     if (!this.options.vibeTribe) Object.assign(this.doors.find((door) => door.id === LEGACY_CELL_DOOR.id)!, structuredClone(LEGACY_CELL_DOOR));
     this.now = options.now ?? Date.now;
+    this.billboards = restoreBillboards(options.world?.billboards, this.now());
     this.expedition = new Expedition(this.now());
     this.phone = new PhoneDirectory(
       (id) => this.players.get(id),
@@ -573,7 +577,7 @@ export class Game {
       savedAt: this.now(),
       profiles: this.exportProfiles(),
       contracts: this.contracts.export(),
-      ...(this.options.vibeTribe ? { districtClock: this.districtClock } : {}),
+      ...(this.options.vibeTribe ? { districtClock: this.districtClock, billboards: this.liveBillboards() } : {}),
       ...(this.options.vibeTribe || this.options.world?.studio ? { studio: this.studio.export() } : {}),
       ...(this.options.vibeTribe || this.options.world?.economy ? { economy: this.economy.export() } : {}),
       doors: this.doors.map(({ id, name, owner, coowners, locked, open, accessRequests }) => ({
@@ -814,6 +818,10 @@ export class Game {
       if (msg.action === 'house-request') this.requestHouseAccess(p, target);
       if (msg.action === 'house-accept' || msg.action === 'house-decline')
         this.resolveHouseRequest(p, target, msg.value, msg.action === 'house-accept');
+      if (msg.action === 'billboard-publish' || msg.action === 'billboard-clear') {
+        this.updateBillboard(p, target, msg.action, msg.value);
+        return;
+      }
       if (msg.action === 'district-clock' && p.admin && (target === 'day' || target === 'night')) {
         const previous = this.districtClock;
         this.districtClock = moveDistrictClock(previous, this.now(), target);
@@ -1239,6 +1247,43 @@ export class Game {
     );
   }
 
+  private liveBillboards(): BillboardCampaign[] {
+    return this.billboards.filter((campaign) => campaign.expiresAt > this.now());
+  }
+
+  sendBillboards(id?: string): void {
+    this.onEvent({ type: 'billboard-state', campaigns: this.liveBillboards() }, id);
+  }
+
+  private updateBillboard(p: Player, target: string, action: string, value: unknown): void {
+    if (!p.admin) {
+      this.notice(p.id, 'Only a district admin can publish billboard campaigns.', 'error');
+      return;
+    }
+    const site = billboardSite(target);
+    let draft: unknown;
+    if (action === 'billboard-publish' && typeof value === 'string' && value.length <= 400) {
+      try { draft = JSON.parse(value); } catch { /* Validation below handles malformed drafts. */ }
+    }
+    const campaign = site && makeBillboardCampaign(site.id, draft, this.now());
+    if (!site || (action === 'billboard-publish' && !campaign)) {
+      this.notice(p.id, 'Use a valid placement, company name, ad copy and campaign length.', 'error');
+      return;
+    }
+    const previous = this.billboards;
+    this.billboards = this.liveBillboards().filter((entry) => entry.site !== site.id);
+    if (campaign) this.billboards.push(campaign);
+    try {
+      this.onHouseClaim();
+    } catch {
+      this.billboards = previous;
+      this.notice(p.id, 'The billboard could not be saved. Try again.', 'error');
+      return;
+    }
+    this.sendBillboards();
+    this.notice(p.id, campaign ? 'Campaign is live on ' + site.name + '.' : site.name + ' is available again.', 'success');
+  }
+
   sendQuestJournal(id: string): void {
     const profile = [...this.profiles.values()].find((candidate) => candidate.id === id);
     if (profile) this.onEvent(questJournal(profile.townQuests), id);
@@ -1419,8 +1464,8 @@ export class Game {
     const input = now - r.lastInput < 500 ? r.input : { ...r.input, forward: 0, right: 0, jump: false };
     p.yaw = input.yaw;
     p.pitch = input.pitch;
-    p.crouch = !p.vehicle && input.crouch;
     if (p.vehicle) {
+      p.crouch = false;
       if (this.ownedRoadVehicleKind(p.id, p.vehicle.car)) {
         this.roadside.step(p, now, dt, colliders);
         driveVehicle(p, p.vehicle, input, dt, colliders);
@@ -1428,7 +1473,7 @@ export class Game {
         this.roadside.cancel(p);
         exitVehicle(p, colliders, true);
       }
-    } else movePlayer(p, input, dt, colliders, this.options.vibeTribe);
+    } else p.crouch = movePlayer(p, input, dt, colliders, this.options.vibeTribe);
     p.seq = input.seq;
   }
 
@@ -2285,15 +2330,15 @@ export class Game {
       text = cleanText(raw, 240);
     if (!text || this.now() - r.lastChat < 700) return;
     r.lastChat = this.now();
+    const [command, ...words] = text.split(/\s+/);
     const meetup = this.islands.groupFor(p.id);
-    if (meetup) {
+    if (meetup && command.toLowerCase() !== '/pm') {
       this.onChat({ playerId: p.id, name: p.name, job: p.job, text, channel: 'group' });
       for (const other of this.players.values())
         if (this.islands.groupFor(other.id) === meetup)
           this.onEvent({ type: 'chat', name: p.name, text, channel: 'group' }, other.id);
       return;
     }
-    const [command, ...words] = text.split(/\s+/);
     if (
       this.options.vibeTribe &&
       command.startsWith('/') &&
