@@ -116,7 +116,10 @@ const phone = new VibePhone({
   },
   disableMicrophone: () => voice.disableMicrophone(),
 });
-const phoneQuests = new PhoneQuests(phone.panel('quests'));
+const phoneQuests = new PhoneQuests(phone.panel('quests'), (placeId) => {
+  phone.setOpen(false);
+  ui.locatePlace(placeId);
+});
 const roadside = new RoadsideHud(phone.panel('roadside'), (name) => action(name));
 ui.onPhone = () => {
   if (ui.playing && !airTravel.blocksControls && !shuttle.selectorOpen) phone.setOpen(!phone.isOpen);
@@ -1111,7 +1114,10 @@ document.addEventListener('keydown', (event) => {
     } else if (fallbackActive) ui.open('pause');
     return;
   }
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) return;
+  if (phone.isOpen || ['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) return;
+  // A focused street control owns its native activation and tab navigation.
+  if (!locked() && event.target instanceof Element && event.target.closest('#hud button') &&
+      ['Enter', 'NumpadEnter', 'Space', 'Tab'].includes(event.code)) return;
   if (isRoadArrow(event.code)) {
     if (driven && controlsActive() && !(event.target as HTMLElement).isContentEditable
         && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -1138,17 +1144,13 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
-  if (ui.playing && !ui.menu && !ui.chatOpen && (event.code === 'KeyB' || event.code === 'KeyP')) {
+  if (ui.playing && !ui.menu && !ui.chatOpen && !shuttle.riding && event.code === 'KeyB') {
     event.preventDefault();
-    if (event.code === 'KeyP') ui.onPhone();
-    else if (!phone.isOpen && !shuttle.riding) {
-      thirdPerson = !thirdPerson;
-      browserStorage.set('camera-view', thirdPerson ? 'third' : 'first');
-      ui.onSettings();
-    }
+    thirdPerson = !thirdPerson;
+    browserStorage.set('camera-view', thirdPerson ? 'third' : 'first');
+    ui.onSettings();
     return;
   }
-  if (phone.isOpen) return;
   if ((event.code === 'KeyE' || event.code === 'KeyC') && state && me && arrived && !me.deadUntil &&
       !driven && !shuttle.riding && !recovering && !cameraInputBlocked()) {
     const entrance = residenceAtRing(predicted, state.doors);
@@ -1282,6 +1284,7 @@ document.addEventListener('pointerlockchange', () => {
     if (ui.playing && !cameraInputBlocked()) {
       fallbackActive = true;
       resumePointerCapture = true;
+      if (document.hasFocus()) ui.el('phone-launcher').focus({ preventScroll: true });
     }
   }
 });

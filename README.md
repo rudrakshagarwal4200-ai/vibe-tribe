@@ -15,7 +15,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in or enter as a guest. Use **M** for the district map, **B** to switch camera, **F2** for field of view, and **E** to use nearby places. Press **P** or click the phone in the lower right.
+Open the local URL shown by Wrangler, usually `http://localhost:8787`. Sign in or enter as a guest. Use **M** for the district map, **B** to switch camera, **F2** for field of view, and **E** to use nearby places. Click the phone in the lower right for calls, messages, roadside help and quests. If the game is holding the mouse, press **Esc** first.
 
 The Vibe Coast edition adds a coastal world, animated human characters, and seven [outdoor advertising placements](docs/VIBE-TRIBE.md#outdoor-advertising). See [asset credits](docs/COASTAL-ASSETS.md) for source and license information.
 

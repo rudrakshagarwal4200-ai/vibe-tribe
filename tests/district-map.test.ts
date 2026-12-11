@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { DistrictAtlas } from '../client/atlas.ts';
 import { MAP_ASPECT, MAP_RADIUS, SHOWCASE_MAP_RADIUS, mapHeading, mapPosition, playerMapPose } from '../client/district-map.ts';
 import { SHOWCASE_ISLAND, SHOWCASE_PAD } from '../shared/showcase.ts';
+import { ISLAND_QUESTS } from '../shared/quest-island.ts';
+import { DISTRICT_EVENTS } from '../shared/district-events.ts';
 
 class AtlasNode extends EventTarget {
   readonly attributes = new Map<string, string>();
@@ -124,6 +126,19 @@ test('the atlas follows bridge and shuttle arrivals, with a marker only on the p
     assert.equal(level.textContent, 'Showcase island');
     assert.equal(marker.hidden, false);
     assert.ok(!visiblePlaces().some((row) => row.dataset.kind === 'Brand rooms'));
+  });
+});
+
+test('phone destinations select the matching guide, island contact or event on the ground map', () => {
+  withAtlas(({ atlas, root }) => {
+    atlas.update({ x: SHOWCASE_PAD.x, y: SHOWCASE_ISLAND.y, z: SHOWCASE_PAD.z, yaw: 0 });
+    for (const destination of [...ISLAND_QUESTS.flatMap(({ giver, contact }) => [giver, contact]), ...DISTRICT_EVENTS]) {
+      atlas.locate(destination.id);
+      assert.ok(root.querySelector('.atlas-selection')!.textContent.startsWith(destination.name + ' ·'));
+      const current = root.querySelector('.atlas-directory')!.nodes.filter(row => row.attributes.get('aria-current') === 'location');
+      assert.equal(current.length, 1);
+      assert.equal(current[0].style.display, '');
+    }
   });
 });
 

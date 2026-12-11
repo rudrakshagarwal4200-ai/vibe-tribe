@@ -36,6 +36,9 @@ const places = [
   ...ROOMS.filter(room => room.name === 'Dental Clinic').map(room => ({
     id: 'dental-clinic', name: room.name, x: room.box.x, z: room.box.z, use: 'landmark',
   })),
+  ...ISLAND_QUESTS.map(({ contact }) => ({
+    id: contact.id, name: contact.name + ' · ' + contact.place, x: contact.x, z: contact.z, use: 'quest',
+  })),
 ];
 type Place = Pick<Building, 'id' | 'name' | 'x' | 'z' | 'use'> & { floors?: number; upper?: boolean; height?: number; y?: number };
 const upstairs = (place: Place) => Boolean(place.upper || place.y);

@@ -20,8 +20,8 @@ const chapters = [
     alt: 'Union District with the phone open beside a resident',
     steps: [
       'Speak to a quest giver in Union District with <kbd>E</kbd>. Read their request and the named destination.',
-      'Open <strong>Phone → Quests</strong> with <kbd>P</kbd> to see active tasks and rewards. Use the map to find the next stop.',
-      'Visit the contact and follow the journal’s next instruction. Return to the quest giver to collect the reward.',
+      'Select the <strong>Phone</strong> icon in the lower right, then <strong>Quests</strong>. Choose a guide or event to see its location on the district map.',
+      'For a Lantern Reach delivery, talk to the named contact on Quest Island to collect your Meme Coins. Mainland errands may ask you to return to the giver.',
     ],
   },
   {
@@ -43,7 +43,7 @@ const chapters = [
     steps: [
       'Board the public shuttle south of Union Square for the elevated <strong>Brand Showcase Island</strong>. Press <kbd>E</kbd> at the landing and inside a demo room.',
       'Visit Tournament Island for the ring and cinema, Meetup Commons for group stalls, and Southwatch Bazaar for shops and decor.',
-      'Use <kbd>P</kbd> for calls and messages, <kbd>Y</kbd> for nearby text chat, or hold <kbd>V</kbd> to speak after enabling your microphone.',
+      'Select the <strong>Phone</strong> icon for calls and messages, <kbd>Y</kbd> for nearby text chat, or hold <kbd>V</kbd> to speak after enabling your microphone.',
     ],
   },
   {

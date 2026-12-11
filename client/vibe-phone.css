@@ -249,6 +249,40 @@
   color: #ffdba0;
 }
 
+.phone-events {
+  margin-top: 10px;
+  border-block: 1px solid #ffffff24;
+}
+.phone-events summary {
+  min-height: 44px;
+  align-content: center;
+  padding-inline: 4px;
+  color: var(--phone-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+.phone-events summary span {
+  float: right;
+  color: var(--phone-accent);
+  font-variant-numeric: tabular-nums;
+}
+.vibe-phone .vibe-phone__listing button[data-place]:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  min-height: 40px;
+  margin-top: 5px;
+  padding: 0 10px;
+  border: 1px solid #84aa9e57;
+  color: #b5eddb;
+  background: #19312e;
+}
+.vibe-phone .vibe-phone__listing button[data-place][hidden] { display: none; }
+.phone-events summary:focus-visible {
+  outline: 2px solid var(--phone-accent);
+  outline-offset: -2px;
+}
+
 .vibe-phone__glass {
   overflow: hidden;
   border: 1px solid #05070a;

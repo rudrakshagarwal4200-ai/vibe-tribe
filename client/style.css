@@ -2864,7 +2864,8 @@ body.arriving .hud-bottom {
 }
 #hud .hud-top { display: contents; }
 #hud .minimap-wrap { grid-area: map; position: relative; inset: auto; width: 100%; }
-#hud .hud-top .district-label { grid-area: district; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#hud .hud-top .district-label { grid-area: district; justify-self: start; max-width: 100%; min-width: 0; margin: 0; }
+#hud .district-label small { white-space: nowrap; }
 #hud .district-top-actions {
   grid-area: actions;
   justify-self: end;
@@ -2882,7 +2883,7 @@ body.arriving .hud-bottom {
   align-items: end;
   gap: var(--hud-gap);
 }
-#hud .vitals { grid-area: vitals; min-width: 0; max-width: 100%; }
+#hud .vitals { grid-area: vitals; width: max-content; min-width: 0; max-width: 100%; }
 #hud-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #hud .quick-keys { grid-area: keys; position: static; translate: none; justify-self: center; max-width: 100%; }
 #hud .phone-launcher { right: var(--hud-right); bottom: var(--hud-bottom); width: var(--hud-phone-size); height: var(--hud-phone-size); }
@@ -2891,12 +2892,12 @@ body.arriving .hud-bottom {
   #hud {
     --hud-map-size: clamp(5rem, 18vw, 6.625rem);
     grid-template:
-      'map      actions actions' auto
-      'district voice   voice  ' auto
-      '.        .       .      ' minmax(0, 1fr)
-      'vitals   vitals  phone  ' auto
-      'keys     keys    keys   ' auto
-      / var(--hud-map-size) minmax(0, 1fr) var(--hud-phone-size);
+      'map      actions  actions actions' auto
+      'district district voice   voice  ' auto
+      '.        .        .       .      ' minmax(0, 1fr)
+      'vitals   vitals   vitals  phone  ' auto
+      'keys     keys     keys    keys   ' auto
+      / var(--hud-map-size) minmax(0, 1fr) minmax(0, 1.3fr) var(--hud-phone-size);
   }
   #hud .hud-bottom { display: contents; }
   #hud .vitals { align-self: center; }

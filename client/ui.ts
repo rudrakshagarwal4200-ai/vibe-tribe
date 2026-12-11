@@ -1089,10 +1089,14 @@ export class UI {
     );
   }
 
+  locatePlace(id: string): void {
+    this.open('map');
+    this.atlasView?.locate(id);
+  }
+
   clickAction(action: string, target: string, value?: string): void {
     if (action === 'billboard-map') {
-      this.open('map');
-      this.atlasView?.locate(target);
+      this.locatePlace(target);
       return;
     }
     if (action === 'field-book') {
